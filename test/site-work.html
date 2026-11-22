@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>Avanzamento cantiere · Registro Ore</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Avanzamento cantiere · Registro Ore</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
 :root{color-scheme:light dark;--bg:#f4f5fb;--surface:#fff;--surface2:#eeeff8;--line:#c9ccdb;--text:#1b2034;--muted:#535c73;--primary:#384e91;--fill:#e1e7ff;--done:#166947;--done-bg:#dcf4e9;--danger:#a22d33;font:16px/1.45 "Segoe UI",system-ui,sans-serif}
 @media(prefers-color-scheme:dark){:root{--bg:#12141e;--surface:#202330;--surface2:#2a2e40;--line:#484e65;--text:#eceefa;--muted:#bbc2d8;--primary:#bac7ff;--fill:#343e61;--done:#94e1bb;--done-bg:#204939;--danger:#ffb3af}}
@@ -35,24 +35,93 @@ dialog{width:min(380px,92%);border:1px solid var(--line);border-radius:14px;back
 #previewHelp td{padding:0}
 #previewHelp td label{min-height:44px;display:grid;place-items:center;cursor:pointer}
 #previewHelp input{width:22px;height:22px;accent-color:var(--done)}
+.historyTools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+#historyMode[aria-pressed=true]{background:var(--fill);border-color:var(--primary);color:var(--primary)}
+.historyTick{color:var(--primary);outline:1px dashed var(--line);outline-offset:-4px;border-radius:8px}
+#historyDialog{width:min(520px,94%);max-height:85dvh;overflow:auto}
+.historyHeading{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+#historyContext{overflow-wrap:anywhere;font-weight:600}
+#historyList{list-style:none;padding:0;margin:12px 0}
+#historyList li{padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#historyList time{display:block;color:var(--muted);font-size:.87rem;margin-top:3px}
+.searches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+input[type=search],textarea{width:100%;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px;min-height:44px}
+textarea{resize:vertical;min-height:130px}textarea:focus-visible{outline:3px solid var(--primary)}
+#notesMode[aria-pressed=true]{background:var(--fill);color:var(--primary);border-color:var(--primary)}
+.noteDot{position:absolute;right:2px;bottom:0;color:var(--primary);font-size:18px;line-height:1}
+.unitLabel{min-width:0;display:grid;gap:2px}.unitLabel small{color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+#noteDialog{width:min(520px,94%);max-height:85dvh;overflow:auto}#noteContext{overflow-wrap:anywhere}
+.historyNote{white-space:pre-wrap;color:var(--muted)}#syncStatus{font-size:.82rem;color:var(--muted);overflow-wrap:anywhere;margin:8px 0}
+#templateControls{display:grid;gap:10px;margin-top:12px}#templateControls form{display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+#templateControls label{flex:1;min-width:150px}.staticTick{position:relative}
+#exportDialog{width:min(560px,94%);max-height:88dvh;overflow:auto}
+#exportDialog .historyHeading{position:sticky;top:-18px;background:var(--surface);padding:5px 0;z-index:1}
+#exportDialog details{margin:10px 0;border-bottom:1px solid var(--line);padding-bottom:8px}
+.exportList{max-height:24dvh;overflow:auto;margin-top:7px}.exportOption{display:flex;align-items:center;gap:9px;min-height:44px;font-weight:450;overflow-wrap:anywhere;color:var(--text)}
+.exportOption input{width:20px;height:20px;min-height:20px;flex:none;margin:0;accent-color:var(--primary)}
+.exportButtons{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.exportButtons button{font-size:.85rem}
+#exportName{overflow-wrap:anywhere}#exportSummary{margin:8px 0;color:var(--muted)}
 </style>
 </head>
 <body>
 <main><button id="exit">‹ Indietro</button><h1>Avanzamento cantiere</h1>
 <label>Cantiere<select id="site"></select></label><p id="message" role="status"></p>
 <button id="reload">Aggiorna</button><div id="interactive" hidden>
+  <p id="syncStatus" role="status"></p>
   <section class="card" aria-label="Avanzamento complessivo"><div class="counts"><h2 id="siteName"></h2><output id="count"></output></div><progress id="progress" value="0" max="1" aria-label="Lavori completati"></progress></section>
   <section class="card" aria-label="Lavorazioni">
     <div class="tools"><div class="tabs" aria-label="Vista"><button id="gridMode">Tabella</button><button id="unitMode">Per interno</button></div><label class="filter"><input id="pending" type="checkbox"><span id="pendingLabel">Solo righe da finire</span></label></div>
+    <div class="searches"><label>Cerca lavorazione<input id="taskSearch" type="search" placeholder="Es. citofono"></label><label>Cerca interno<input id="unitSearch" type="search" placeholder="Es. Int. 25"></label></div>
+    <div class="historyTools"><button id="historyMode" aria-pressed="false">Cronologia</button><button id="notesMode" aria-pressed="false">Note</button><button id="openExport">Esporta</button><button id="undoMark" hidden>Annulla ultima spunta</button><span id="historyHint" class="sub" hidden></span></div>
     <div id="unitHead" class="unitHead" hidden><label>Interno<select id="unit"></select></label><small id="unitCount"></small></div>
     <form id="jumpForm" class="jump" hidden><label>Vai all’interno<input id="jumpUnit" type="number" inputmode="numeric" min="1" step="1" required></label><button type="submit">Vai</button></form>
     <div id="board"></div><p id="scrollHint" class="hint" hidden>Scorri a destra per gli altri interni.</p>
   </section>
   <details id="edit" class="card edit"><summary>Gestisci lavorazioni</summary>
     <form id="addForm" class="actions"><label>Nuova lavorazione<input id="newTask" type="text" maxlength="90" placeholder="Es. Posa citofono" required></label><button class="main" type="submit">Aggiungi</button></form>
+    <details id="templateControls"><summary>Modelli di lavorazioni</summary>
+      <form id="saveTemplateForm"><label>Nome del modello<input id="templateName" type="text" maxlength="90" required placeholder="Es. Appartamenti"></label><button type="submit">Salva lavorazioni come modello</button></form>
+      <form id="applyTemplateForm"><label>Modello del gruppo<select id="templateList"></select></label><button id="applyTemplate" type="submit">Aggiungi lavorazioni</button></form>
+      <p class="hint">Il modello aggiunge le lavorazioni mancanti con spunte vuote.</p><p id="templateStatus" role="status"></p>
+    </details>
     <div id="editRows"></div>
   </details>
-</div></main><div id="status" class="status" role="status"></div><script>
+</div></main>
+<dialog id="historyDialog" aria-labelledby="historyTitle">
+  <div class="historyHeading"><h2 id="historyTitle">Cronologia spunta</h2><button id="historyClose">Chiudi</button></div>
+  <p id="historyContext"></p><p id="historyZone" class="hint"></p>
+  <p id="historyStatus" role="status"></p><ol id="historyList"></ol>
+  <div class="actions"><button id="historyRefresh">Aggiorna cronologia</button><button id="historyMore" hidden>Mostra precedenti</button></div>
+  <p class="hint">Sono registrati i cambi effettuati dall’attivazione della cronologia.</p>
+</dialog>
+<dialog id="noteDialog" aria-labelledby="noteTitle">
+  <div class="historyHeading"><h2 id="noteTitle">Nota lavorazione</h2><button id="noteClose">Chiudi</button></div>
+  <p id="noteContext"></p><p id="noteAuthor" class="hint"></p>
+  <form id="noteForm"><label>Nota condivisa<textarea id="noteBody" maxlength="2000" rows="5"></textarea></label>
+    <p id="noteStatus" role="status"></p><div class="actions"><button id="noteSave" class="main" type="submit">Salva nota</button><button id="noteReload" type="button">Ricarica nota</button></div>
+  </form>
+</dialog>
+<dialog id="exportDialog" aria-labelledby="exportTitle">
+  <div class="historyHeading"><h2 id="exportTitle">Esporta avanzamento</h2><button id="exportClose">Chiudi</button></div>
+  <p class="hint">Seleziona gli interni e le lavorazioni da includere nella tabella delle spunte.</p>
+  <p id="exportSummary" role="status"></p>
+  <div id="exportSelection">
+    <details open><summary>Interni</summary><label>Cerca interno da esportare<input id="exportUnitSearch" type="search"></label>
+      <div class="exportButtons"><button id="exportUnitsAll">Seleziona visibili</button><button id="exportUnitsNone">Deseleziona visibili</button></div><div id="exportUnits" class="exportList"></div>
+    </details>
+    <details><summary>Lavorazioni</summary><label>Cerca lavorazione da esportare<input id="exportTaskSearch" type="search"></label>
+      <div class="exportButtons"><button id="exportTasksAll">Seleziona visibili</button><button id="exportTasksNone">Deseleziona visibili</button></div><div id="exportTasks" class="exportList"></div>
+    </details>
+    <div class="exportButtons"><button id="exportPdf" class="main">Crea PDF</button><button id="exportExcel" class="main">Crea Excel</button></div>
+  </div>
+  <p id="exportStatus" class="hint" role="status"></p><p id="exportName" class="hint"></p>
+  <div class="exportButtons"><button id="exportShare" class="main" hidden>Condividi</button><button id="exportDownload" hidden>Scarica</button></div>
+</dialog>
+<div id="status" class="status" role="status"></div>
+<script src="./vendor/pdf-lib.min.js?v=1"></script>
+<script src="./vendor/fflate.min.js?v=1"></script>
+<script src="./site-work-export.js?v=1"></script>
+<script>
 'use strict';
 const $=id=>document.getElementById(id);
 const elem=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n;};
@@ -65,24 +134,127 @@ const taskKey=id=>'task/'+id;
 const cellKey=(row,col)=>row+'/'+col;
 const tasks=()=>rows;
 function checked(data,t,u){return data.has(cellKey(t.id,u.id));}
-let mode='grid',timer;
+let mode='grid',timer,cellMode='',historyCell,historyCursor='',historySequence=0,noteCell,noteValue,noteSequence=0;
+let undoToken=null,lastReadAt=0,lastError='',deliverFile,exportSequence=0,exportPrepared=null,downloadSupported=true;
+let exportTasks=[],exportUnits=[],chosenTasks=new Set(),chosenUnits=new Set();
+const folded=value=>String(value??'').toLocaleLowerCase('it').normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+const visibleUnits=()=>active.units.filter(u=>folded(u.name).includes(folded($('unitSearch').value.trim())));
+const noteKey=(row,col)=>'note/'+cellKey(row,col);
+const dateTime=value=>new Intl.DateTimeFormat('it-IT',{dateStyle:'short',timeStyle:'medium'}).format(new Date(value));
 function say(msg){$('status').textContent=msg;clearTimeout(timer);timer=setTimeout(()=>$('status').textContent='',2300);}
 function mark(data,t,u){
-  const on=checked(data,t,u), editable=canCheck();
+  const on=checked(data,t,u), editable=canCheck()||cellMode!=='',note=data.get(noteKey(t.id,u.id));
   const node=elem(editable?'button':'span'),text=on?'Fatto':'Da fare';
   node.className=editable?'tick':'staticTick'+(on?' done':'');
+  if(cellMode)node.classList.add('historyTick');
   node.dataset.row=t.id;node.dataset.col=u.id;
   node.title=t.name+' · '+u.name+' · '+text;
-  node.setAttribute('aria-label',t.name+' · '+u.name+(editable?'':' · '+text));
+  node.setAttribute('aria-label',(cellMode==='history'?'Cronologia · ':cellMode==='note'?'Note · ':'')+t.name+' · '+u.name+(editable?'':' · '+text)+(note?.text?' · Nota presente':''));
   if(editable){
     node.setAttribute('aria-pressed',String(on));
     node.onclick=()=>{
+      if(cellMode==='history'){openHistory(t,u);return;}
+      if(cellMode==='note'){openNote(t,u);return;}
       if(!canCheck()||!dataStore.get(taskKey(t.id)))return;
       run('check',{p_task:t.id,p_unit:u.id,p_done:!on});
     };
   }else node.setAttribute('role','img');
-  const symbol=elem('span',on?'✓':'');symbol.setAttribute('aria-hidden','true');node.append(symbol);return node;
+  const symbol=elem('span',on?'✓':'');symbol.setAttribute('aria-hidden','true');node.append(symbol);
+  if(note?.text){const dot=elem('small','•');dot.className='noteDot';dot.setAttribute('aria-hidden','true');node.append(dot);}
+  return node;
 }
+function openHistory(task,unit){
+  historyCell={customer:active.customer,site:active.site,task:task.id,unit:unit.id};
+  $('historyContext').textContent=task.name+' · '+unit.name;
+  $('historyZone').textContent='Orari del dispositivo · '+Intl.DateTimeFormat().resolvedOptions().timeZone;
+  $('historyDialog').showModal();loadHistory();
+}
+async function loadHistory(older=false){
+  const sequence=++historySequence,cell=historyCell;
+  $('historyRefresh').disabled=true;$('historyMore').disabled=true;
+  $('historyStatus').textContent='Caricamento cronologia…';
+  if(!older){$('historyList').replaceChildren();historyCursor='';$('historyMore').hidden=true;}
+  try{
+    const events=await rpc({p_action:'history',p_customer:cell.customer,p_site:cell.site,
+      p_task:cell.task,p_unit:cell.unit,p_name:JSON.stringify({cursor:older?historyCursor:'',notes:true})});
+    if(sequence!==historySequence||!$('historyDialog').open)return;
+    const page=events.slice(0,30),format=new Intl.DateTimeFormat('it-IT',{dateStyle:'short',timeStyle:'medium'});
+    for(const event of page){
+      const label=event.kind==='note'?(event.note?'Nota salvata':'Nota rimossa'):event.kind==='undo'?'Spunta annullata · '+(event.done?'Fatto':'Da fare'):event.done?'Spunta messa · Fatto':'Spunta tolta · Da fare';
+      const item=elem('li'),state=elem('strong',label);
+      const actor=elem('div',event.actor),time=elem('time',format.format(new Date(event.at)));
+      time.dateTime=event.at;item.append(state,actor,time);
+      if(event.kind==='note'&&event.note){const text=elem('p',event.note);text.className='historyNote';item.append(text);}
+      $('historyList').append(item);
+    }
+    if(page.length)historyCursor=page[page.length-1].id;
+    $('historyMore').hidden=events.length<=30;
+    $('historyStatus').textContent=$('historyList').children.length?'':'Nessun cambio registrato per questa casella.';
+  }catch(error){
+    if(sequence!==historySequence)return;
+    $('historyStatus').textContent='Cronologia non disponibile. '+error.message;
+  }finally{
+    if(sequence===historySequence){$('historyRefresh').disabled=false;$('historyMore').disabled=false;}
+  }
+}
+function chooseCellMode(value){
+  cellMode=cellMode===value?'':value;
+  $('historyMode').setAttribute('aria-pressed',String(cellMode==='history'));
+  $('notesMode').setAttribute('aria-pressed',String(cellMode==='note'));
+  $('historyHint').hidden=!cellMode;
+  $('historyHint').textContent=cellMode==='note'?'Tocca una casella per leggere o aggiungere una nota.':'Tocca una casella per vedere chi l’ha modificata e quando.';
+  renderBoard();
+}
+$('historyMode').onclick=()=>chooseCellMode('history');$('notesMode').onclick=()=>chooseCellMode('note');
+$('historyClose').onclick=()=>$('historyDialog').close();
+$('historyDialog').onclose=()=>{historySequence++;};
+$('historyRefresh').onclick=()=>loadHistory();$('historyMore').onclick=()=>loadHistory(true);
+function openNote(task,unit){
+  noteValue=null;$('noteBody').value='';$('noteAuthor').textContent='';
+  noteCell={p_customer:active.customer,p_site:active.site,p_task:task.id,p_unit:unit.id};
+  $('noteContext').textContent=task.name+' · '+unit.name;$('noteDialog').showModal();loadNote();
+}
+async function loadNote(){
+  const sequence=++noteSequence;
+  $('noteSave').disabled=true;$('noteReload').disabled=true;$('noteBody').disabled=true;
+  $('noteStatus').textContent='Caricamento nota…';
+  try{
+    const value=await rpc({p_action:'note_read',...noteCell});
+    if(sequence!==noteSequence||!$('noteDialog').open)return;
+    noteValue=value;$('noteBody').value=value.text;$('noteBody').readOnly=!value.edit;
+    $('noteSave').hidden=!value.edit;
+    $('noteAuthor').textContent=value.at?value.actor+' · '+dateTime(value.at):'Nessuna nota salvata.';
+    $('noteStatus').textContent=value.edit?'':'Sola lettura';$('noteSave').disabled=false;$('noteBody').disabled=false;
+  }catch(error){if(sequence===noteSequence)$('noteStatus').textContent=error.message;}
+  finally{if(sequence===noteSequence)$('noteReload').disabled=false;}
+}
+$('noteForm').onsubmit=async event=>{
+  event.preventDefault();if(!noteValue?.edit||busy)return;
+  $('noteSave').disabled=true;$('noteReload').disabled=true;
+  const ok=await run('note',{...noteCell,p_name:JSON.stringify({text:$('noteBody').value,revision:noteValue.revision})});
+  if(ok){$('noteDialog').close();say('Nota salvata nel gruppo.');}
+  else{$('noteStatus').textContent=lastError;$('noteSave').disabled=false;$('noteReload').disabled=false;}
+};
+$('noteReload').onclick=()=>{
+  if($('noteBody').value!==noteValue?.text&&!confirm('Ricaricare la nota del gruppo e sostituire il testo ancora da salvare?'))return;
+  loadNote();
+};
+$('noteClose').onclick=()=>{
+  if(noteValue?.edit&&$('noteBody').value!==noteValue.text&&!confirm('Chiudere la nota senza salvare il testo scritto?'))return;
+  $('noteDialog').close();
+};
+$('noteDialog').addEventListener('cancel',event=>{event.preventDefault();$('noteClose').click();});
+$('noteDialog').onclose=()=>{noteSequence++;noteValue=null;};
+$('undoMark').onclick=async()=>{if(!undoToken||!canCheck())return;await run('undo',{p_task:undoToken.task,p_unit:undoToken.unit,p_name:undoToken.event});};
+function refreshUnitOptions(){
+  const previous=$('unit').value,units=visibleUnits();
+  $('unit').replaceChildren(...units.map(u=>option(u.id,u.name)));
+  if(units.some(u=>u.id===previous))$('unit').value=previous;
+}
+for(const id of ['taskSearch','unitSearch'])$(id).oninput=()=>{
+  const scroll=$('board').querySelector('.scroll');if(scroll){scroll.scrollLeft=0;scroll.scrollTop=0;}
+  refreshUnitOptions();renderBoard();
+};
 function updateHint(){
   const el=$('board').querySelector('.scroll');
   const horizontal=el&&el.scrollWidth>el.clientWidth+1, vertical=el&&el.scrollHeight>el.clientHeight+1;
@@ -135,24 +307,31 @@ function renderWideGrid(board,rows,units,data,x,y){
 }
 function renderBoard(){
   refreshGridWindow=null;
-  const data=dataStore, rows=tasks(data),s=site(),units=s.units;
+  const data=dataStore, rows=tasks(data),s=site(),units=visibleUnits();
   const current=units.find(u=>u.id===$('unit').value)||units[0];
-  const on=rows.reduce((sum,t)=>sum+units.filter(u=>checked(data,t,u)).length,0);
-  const total=rows.length*units.length, filter=$('pending').checked;
+  const on=rows.reduce((sum,t)=>sum+s.units.filter(u=>checked(data,t,u)).length,0);
+  const total=rows.length*s.units.length;
   $('siteName').textContent=s.name;$('count').textContent=on+' di '+total+' completati';
   $('progress').max=total||1;$('progress').value=on;
   $('gridMode').setAttribute('aria-pressed',String(mode==='grid'));$('unitMode').setAttribute('aria-pressed',String(mode==='unit'));
   $('unitHead').hidden=mode!=='unit';$('pendingLabel').textContent=mode==='unit'?'Solo da fare':'Solo righe da finire';
   $('jumpForm').hidden=mode!=='grid'||units.length<=32||!rows.length;
   $('jumpUnit').max=units.length;$('jumpUnit').placeholder='1–'+units.length;
-  const unitDone=rows.filter(t=>checked(data,t,current)).length;
+  const unitDone=current?rows.filter(t=>checked(data,t,current)).length:0;
   $('unitCount').textContent=unitDone+' di '+rows.length+' completati';
   const board=$('board'),old=board.querySelector('.scroll'),x=old?.scrollLeft||0,y=old?.scrollTop||0;
   board.replaceChildren();
-  const visible=rows.filter(t=>!filter||(mode==='unit'?!checked(data,t,current):units.some(u=>!checked(data,t,u))));
-  if(!visible.length) board.append(elem('p',rows.length?'Tutte le lavorazioni sono completate.':'Nessuna lavorazione in questo cantiere.'));
+  const query=folded($('taskSearch').value.trim());
+  const visible=filteredTasks(units);
+  if(!units.length||(!visible.length&&(query||$('unitSearch').value.trim())))board.append(elem('p','Nessun risultato con questi filtri.'));
+  else if(!visible.length) board.append(elem('p',rows.length?'Tutte le lavorazioni sono completate.':'Nessuna lavorazione in questo cantiere.'));
   else if(mode==='unit'){
-    for(const t of visible){const line=elem('div');line.className='unitRow';line.append(elem('strong',t.name),mark(data,t,current));board.append(line);}
+    for(const t of visible){
+      const line=elem('div'),label=elem('div'),note=data.get(noteKey(t.id,current.id));
+      line.className='unitRow';label.className='unitLabel';label.append(elem('strong',t.name));
+      if(note?.text)label.append(elem('small',note.text));
+      line.append(label,mark(data,t,current));board.append(line);
+    }
   }else if(units.length>32){
     renderWideGrid(board,visible,units,data,x,y);
   }else{
@@ -166,8 +345,82 @@ function renderBoard(){
     }
     scroll.append(table);board.append(scroll);scroll.scrollLeft=x;scroll.scrollTop=y;
   }
+  $('undoMark').hidden=!undoToken||!canCheck();
   $('edit').hidden=!canEdit();if(!canEdit())$('edit').open=false;updateHint();
 }
+function filteredTasks(units){
+  const current=units.find(u=>u.id===$('unit').value)||units[0],query=folded($('taskSearch').value.trim());
+  return rows.filter(task=>folded(task.name).includes(query)&&(!$('pending').checked||
+    (mode==='unit'?current&&!checked(dataStore,task,current):units.some(unit=>!checked(dataStore,task,unit)))));
+}
+function invalidateExport(){
+  exportPrepared=null;$('exportShare').hidden=true;$('exportDownload').hidden=true;$('exportName').textContent='';$('exportStatus').textContent='';
+  updateExportSummary();
+}
+function updateExportSummary(){
+  const taskLabel=chosenTasks.size===1?'lavorazione':'lavorazioni',unitLabel=chosenUnits.size===1?'interno selezionato':'interni selezionati';
+  $('exportSummary').textContent=chosenTasks.size+' '+taskLabel+' · '+chosenUnits.size+' '+unitLabel;
+  const empty=!chosenTasks.size||!chosenUnits.size;$('exportPdf').disabled=empty;$('exportExcel').disabled=empty;
+}
+function exportOptions(kind){
+  const units=kind==='Units',query=folded($(units?'exportUnitSearch':'exportTaskSearch').value.trim());
+  return (units?exportUnits:exportTasks).filter(item=>folded(item.name).includes(query));
+}
+function renderExportChoices(kind){
+  const container=$('export'+kind),chosen=kind==='Units'?chosenUnits:chosenTasks;
+  container.replaceChildren();
+  for(const item of exportOptions(kind)){
+    const label=elem('label'),input=elem('input');label.className='exportOption';input.type='checkbox';input.checked=chosen.has(item.id);
+    input.onchange=()=>{if(input.checked)chosen.add(item.id);else chosen.delete(item.id);invalidateExport();};
+    label.append(input,elem('span',item.name));container.append(label);
+  }
+  if(!container.children.length)container.append(elem('p','Nessun risultato.'));
+}
+for(const kind of ['Units','Tasks']){
+  $(kind==='Units'?'exportUnitSearch':'exportTaskSearch').oninput=()=>renderExportChoices(kind);
+  for(const [suffix,select] of [['All',true],['None',false]])$('export'+kind+suffix).onclick=()=>{
+    const chosen=kind==='Units'?chosenUnits:chosenTasks;
+    for(const item of exportOptions(kind)){if(select)chosen.add(item.id);else chosen.delete(item.id);}
+    renderExportChoices(kind);invalidateExport();
+  };
+}
+$('openExport').onclick=async()=>{
+  if(!await run('read'))return;
+  exportTasks=rows;exportUnits=active.units;
+  const visible=visibleUnits();chosenTasks=new Set(filteredTasks(visible).map(task=>task.id));
+  chosenUnits=new Set(mode==='unit'?visible.filter(unit=>unit.id===$('unit').value).map(unit=>unit.id):visible.map(unit=>unit.id));
+  $('exportUnitSearch').value='';$('exportTaskSearch').value='';$('exportSelection').inert=false;
+  renderExportChoices('Units');renderExportChoices('Tasks');invalidateExport();$('exportDialog').showModal();
+};
+async function createExport(format){
+  const sequence=++exportSequence;
+  $('exportSelection').inert=true;$('exportShare').hidden=true;$('exportDownload').hidden=true;$('exportStatus').textContent='Aggiornamento delle spunte dal gruppo…';
+  try{
+    if(!window.SiteWorkExport)throw Error('Esportazione non disponibile. Riapri l’app dopo l’aggiornamento.');
+    const result=await rpc({p_action:'read',p_customer:active.customer,p_site:active.site});
+    if(sequence!==exportSequence||!$('exportDialog').open)return;
+    const units=result.units.filter(unit=>chosenUnits.has(unit.id)).map(unit=>({id:unit.id,name:unit.codice}));
+    const tasks=result.tasks.filter(task=>chosenTasks.has(task.id));
+    if(units.length!==chosenUnits.size||tasks.length!==chosenTasks.size)throw Error('Un interno o una lavorazione è stato rimosso. Riapri l’esportazione per aggiornare la scelta.');
+    const data={name:active.name,at:Date.now(),zone:Intl.DateTimeFormat().resolvedOptions().timeZone,units,tasks};
+    $('exportStatus').textContent='Creazione del file…';
+    const progress=(page,total)=>{if(sequence===exportSequence)$('exportStatus').textContent='Creazione PDF · pagina '+page+' di '+total;};
+    const file=format==='pdf'?await window.SiteWorkExport.pdf(data,progress,()=>sequence!==exportSequence):window.SiteWorkExport.excel(data);
+    if(sequence!==exportSequence||!$('exportDialog').open)return;
+    exportPrepared=file;$('exportName').textContent=file.name;$('exportStatus').textContent='File pronto.';$('exportShare').hidden=false;$('exportDownload').hidden=!downloadSupported;
+  }catch(error){if(sequence===exportSequence)$('exportStatus').textContent=error.message;}
+  finally{if(sequence===exportSequence)$('exportSelection').inert=false;}
+}
+$('exportPdf').onclick=()=>createExport('pdf');$('exportExcel').onclick=()=>createExport('excel');
+async function deliverExport(action){
+  if(!exportPrepared)return;$('exportShare').disabled=true;$('exportDownload').disabled=true;
+  try{$('exportStatus').textContent=await deliverFile(exportPrepared,action);}
+  catch(error){if(error.name!=='AbortError')$('exportStatus').textContent='Condivisione non riuscita. '+error.message;}
+  finally{$('exportShare').disabled=false;$('exportDownload').disabled=false;}
+}
+$('exportShare').onclick=()=>deliverExport('share');$('exportDownload').onclick=()=>deliverExport('download');
+$('exportClose').onclick=()=>$('exportDialog').close();
+$('exportDialog').onclose=()=>{exportSequence++;exportPrepared=null;};
 function validName(input,id){
   const name=input.value.trim();
   const duplicate=tasks(dataStore).some(t=>t.id!==id&&t.name.toLocaleLowerCase('it')===name.toLocaleLowerCase('it'));
@@ -190,7 +443,7 @@ function renderEditor(){
       run('rename',{p_task:t.id,p_name:name});
     };
     del.onclick=()=>{
-      if(!canEdit()||!confirm('Eliminare «'+t.name+'» e le relative spunte da questo cantiere?'))return;
+      if(!canEdit()||!confirm('Eliminare «'+t.name+'», le relative spunte e la loro cronologia da questo cantiere?'))return;
       run('remove',{p_task:t.id});
     };
     form.append(input,save,del);group.append(form);
@@ -209,27 +462,35 @@ $('jumpForm').onsubmit=e=>{
 };
 
 $('unit').onchange=renderBoard;$('pending').onchange=renderBoard;
-$('exit').onclick=()=>leave?.();
+window.requestSiteWorkExit=()=>{
+  if($('exportDialog').open)$('exportDialog').close();
+  else if($('noteDialog').open)$('noteClose').click();
+  else if($('historyDialog').open)$('historyDialog').close();
+  else leave?.();
+};
+$('exit').onclick=window.requestSiteWorkExit;
 $('newTask').oninput=e=>e.target.setCustomValidity('');
-$('addForm').onsubmit=async e=>{
-  e.preventDefault();if(!canEdit())return;
-  const input=$('newTask'),name=validName(input);if(!name)return;
+function newId(){
   const bytes=crypto.getRandomValues(new Uint8Array(16));
   bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
   const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
-  const id=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
+}
+$('addForm').onsubmit=async e=>{
+  e.preventDefault();if(!canEdit())return;
+  const input=$('newTask'),name=validName(input);if(!name)return;
+  const id=newId();
   if(await run('add',{p_task:id,p_name:name}))input.value='';
 };
 function showResult(result){
-  const previous=$('unit').value;
   active.units=result.units.map(u=>({id:u.id,name:u.codice}));
-  $('unit').replaceChildren(...active.units.map(u=>option(u.id,u.name)));
-  if(active.units.some(u=>u.id===previous))$('unit').value=previous;
+  refreshUnitOptions();
   dataStore=new Map();
   rows=result.tasks;
   for(const t of rows){
     dataStore.set(taskKey(t.id),t);
     for(const unit of t.done)dataStore.set(cellKey(t.id,unit),true);
+    for(const note of t.notes||[])dataStore.set(noteKey(t.id,note.unit),note);
   }
   manage=result.manage;check=result.check;
   $('interactive').hidden=false;
@@ -237,22 +498,53 @@ function showResult(result){
   refresh();
 }
 let lastResult='';
+async function loadTemplates(){
+  $('templateStatus').textContent='Caricamento modelli…';$('applyTemplate').disabled=true;
+  try{
+    const models=await rpc({p_action:'templates'}),previous=$('templateList').value;
+    $('templateList').replaceChildren(...models.map(model=>option(model.id,model.name+' · '+model.count+' lavorazioni')));
+    if(models.some(model=>model.id===previous))$('templateList').value=previous;
+    $('templateStatus').textContent=models.length?'':'Nessun modello salvato nel gruppo.';
+  }catch(error){$('templateStatus').textContent=error.message;}
+  finally{$('applyTemplate').disabled=!$('templateList').options.length;}
+}
+$('templateControls').ontoggle=()=>{if($('templateControls').open)loadTemplates();};
+$('saveTemplateForm').onsubmit=async event=>{
+  event.preventDefault();if(!canEdit())return;
+  const name=$('templateName').value.trim();if(!name)return;
+  if(await run('template_save',{p_task:newId(),p_name:name})){
+    $('templateName').value='';await loadTemplates();say('Modello salvato nel gruppo.');
+  }else $('templateStatus').textContent=lastError;
+};
+$('applyTemplateForm').onsubmit=async event=>{
+  event.preventDefault();if(!canEdit()||!$('templateList').value)return;
+  if(!await run('template_apply',{p_task:$('templateList').value}))$('templateStatus').textContent=lastError;
+};
 async function run(action,params={}){
   if(busy||!active)return false;
   busy=true;$('interactive').inert=true;$('site').disabled=true;$('reload').disabled=true;
+  $('syncStatus').textContent=action==='read'?'Aggiornamento dal gruppo…':'Salvataggio nel gruppo…';lastError='';
   try{
     const result=await rpc({p_action:action,p_customer:active.customer,p_site:active.site,...params});
     busy=false;
+    lastReadAt=Date.now();
+    if(action==='check'||action==='undo')undoToken=result.undo||null;
     const serialized=JSON.stringify(result);
     if(serialized!==lastResult||action!=='read'||$('interactive').hidden){showResult(result);lastResult=serialized;}
+    $('syncStatus').textContent=(action==='read'?'Tabella aggiornata · ':'Salvato nel gruppo · ')+dateTime(lastReadAt);
+    if(action==='template_apply')say(result.added+' lavorazioni aggiunte.');
     return true;
   }catch(err){
+    lastError=err.message;
     $('message').textContent='Aggiornamento non riuscito. '+err.message;
-    $('interactive').hidden=true;lastResult='';return false;
+    $('syncStatus').textContent='Modifica non inviata. '+err.message;
+    if(action==='read')$('interactive').hidden=true;
+    lastResult='';return false;
   }finally{busy=false;$('interactive').inert=false;$('site').disabled=false;$('reload').disabled=false;}
 }
 function selectSite(){
-  active=sites[Number($('site').value)];lastResult='';
+  active=sites[Number($('site').value)];lastResult='';undoToken=null;
+  $('taskSearch').value='';$('unitSearch').value='';
   $('board').replaceChildren();$('unit').replaceChildren();$('newTask').value='';$('newTask').setCustomValidity('');
   $('jumpUnit').value='';$('edit').open=false;$('interactive').hidden=true;
   $('message').textContent='Apertura cantiere…';return run('read');
@@ -270,11 +562,16 @@ async function loadSites(){
   finally{busy=false;$('reload').disabled=false;$('site').disabled=false;}
   await selectSite();
 }
-window.startSiteWork=(request,onExit,target)=>{
+window.startSiteWork=(request,onExit,target,onExport,options={})=>{
   rpc=request;leave=onExit;initialTarget=target;
+  deliverFile=onExport||((file,action)=>window.SiteWorkExport.deliver(file,action));downloadSupported=options.download!==false;
   $('site').onchange=selectSite;$('reload').onclick=()=>active?run('read'):loadSites();
   loadSites();
-  setInterval(()=>{if(active&&!busy&&!document.hidden&&!$('edit').open&&!$('interactive').hidden)run('read');},15000);
+  setInterval(()=>{
+    const editing=document.activeElement?.matches('input,select,textarea');
+    if(active&&!busy&&!document.hidden&&!editing&&!$('edit').open&&!$('historyDialog').open&&!$('noteDialog').open&&!$('exportDialog').open)run('read');
+  },15000);
+  window.addEventListener('online',()=>{if(active&&!busy&&!$('noteDialog').open&&!$('historyDialog').open&&!$('exportDialog').open)run('read');});
 };
 window.addEventListener('resize',()=>{refreshGridWindow?.();updateHint();});
 </script></body></html>

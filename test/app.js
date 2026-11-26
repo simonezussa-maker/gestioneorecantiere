@@ -87,7 +87,7 @@
   async function readCloudSnapshot(){return await readStoredDb(cloudSnapshotKey());}
   function setAccountPermissions(membership){
     if(cloudMembership?.workspace_id!==membership.workspace_id){cloudPhotoMetadata=[];cloudPhotoMetadataWorkspace='';cloudPhotoMetadataPromise=null;cloudSyncError='';}
-    cloudMembership=membership;canWriteReports=membership.status==='active'&&Boolean(membership.can_write_reports);
+    cloudMembership=membership;void loadAliases();canWriteReports=membership.status==='active'&&Boolean(membership.can_write_reports);
     document.body.classList.toggle('account-readonly',membership.status!=='active');
     document.body.classList.toggle('account-report-readonly',membership.status==='active'&&!canWriteReports);
     document.querySelectorAll('.nav-button').forEach(button=>{
@@ -320,6 +320,7 @@
       clienti:value.clienti.map(c=>({
         id:String(c.id||uid('cl')),
         nome:String(c.nome||''),
+        archiviato:c.archiviato===true,
         fotoPaths:[],
         fotoData:Array.isArray(c.fotoData)?c.fotoData:[],
         fotoCloudIds:Array.isArray(c.fotoCloudIds)?c.fotoCloudIds:[],
@@ -421,15 +422,52 @@
   function groupBy(items,keyFn){const map=new Map();for(const item of items){const key=keyFn(item);if(!map.has(key))map.set(key,[]);map.get(key).push(item);}return map;}
   function renderAll(){renderSelects();renderFrequent();renderCustomers();renderBoard();renderPhotos();renderShoppingList();renderPanelSites();renderPanelBoard();renderPanelLibrary();renderPinout();refreshUndoButton();}
   function fillSelect(select,items,placeholder,selected=''){select.replaceChildren();const first=el('option','',placeholder);first.value='';select.append(first);for(const item of items){const opt=el('option','',item.nome);opt.value=item.id;select.append(opt);}select.value=items.some(i=>i.id===selected)?selected:'';}
-  function renderSelects(){const oldC=$('customer-select').value,oldS=$('site-select').value,oldR=$('room-select').value;fillSelect($('customer-select'),db.clienti,'Seleziona cliente *',oldC);const customer=db.clienti.find(c=>c.id===$('customer-select').value);const sites=(customer?.cantieri||[]).filter(s=>s.stato==='ATTIVO');fillSelect($('site-select'),sites,'Lavoro presso il cliente / nessun cantiere',oldS);const site=sites.find(s=>s.id===$('site-select').value);fillSelect($('room-select'),site?.interni||[],'Nessun interno',oldR);fillSelect($('filter-customer'),db.clienti,'Tutti i clienti',$('filter-customer').value);fillSelect($('photo-customer'),db.clienti,'Seleziona cliente',$('photo-customer').value);renderPhotoSites();renderAreaSites();renderPanelSites();}
-  function renderAreaSites(){const c=$('area-customer'),s=$('area-site');if(!c||!s)return;const oldC=c.value,oldS=s.value;fillSelect(c,db.clienti,'Nessun cliente selezionato',oldC);const customer=db.clienti.find(x=>x.id===c.value);fillSelect(s,customer?.cantieri||[],'Nessun cantiere selezionato',oldS);}  function renderFrequent(){const root=$('frequent-sites');root.replaceChildren();const recent=db.rapportini.filter(r=>r.tipologia==='LAVORO').slice(-30).reverse();const seen=new Set();for(const r of recent){const key=`${r.clienteId}/${r.cantiereId||''}/${r.internoId||''}`;if(seen.has(key)||seen.size>=4)continue;seen.add(key);const customer=db.clienti.find(c=>c.id===r.clienteId);const site=customer?.cantieri.find(s=>s.id===r.cantiereId);if(!customer)continue;const b=el('button','chip',site?`${customer.nome} · ${site.nome}${r.internoCodice?' · '+r.internoCodice:''}`:`${customer.nome} · presso cliente`);b.onclick=()=>{$('customer-select').value=customer.id;renderSelects();$('site-select').value=site?.id||'';renderSelects();$('room-select').value=r.internoId||'';};root.append(b);}}
+  function renderSelects(){const oldC=$('customer-select').value,oldS=$('site-select').value,oldR=$('room-select').value;fillSelect($('customer-select'),db.clienti.filter(c=>!c.archiviato).map(c=>({id:c.id,nome:customerLabel(c)})),'Seleziona cliente *',oldC);const customer=db.clienti.find(c=>c.id===$('customer-select').value);const sites=(customer?.cantieri||[]).filter(s=>s.stato==='ATTIVO');fillSelect($('site-select'),sites,'Lavoro presso il cliente / nessun cantiere',oldS);const site=sites.find(s=>s.id===$('site-select').value);fillSelect($('room-select'),site?.interni||[],'Nessun interno',oldR);fillSelect($('filter-customer'),db.clienti,'Tutti i clienti',$('filter-customer').value);fillSelect($('photo-customer'),db.clienti,'Seleziona cliente',$('photo-customer').value);renderPhotoSites();renderAreaSites();renderPanelSites();}
+  function renderAreaSites(){const c=$('area-customer'),s=$('area-site');if(!c||!s)return;const oldC=c.value,oldS=s.value;fillSelect(c,db.clienti,'Nessun cliente selezionato',oldC);const customer=db.clienti.find(x=>x.id===c.value);fillSelect(s,customer?.cantieri||[],'Nessun cantiere selezionato',oldS);}  function renderFrequent(){const root=$('frequent-sites');root.replaceChildren();const recent=db.rapportini.filter(r=>r.tipologia==='LAVORO').slice(-30).reverse();const seen=new Set();for(const r of recent){const key=`${r.clienteId}/${r.cantiereId||''}/${r.internoId||''}`;if(seen.has(key)||seen.size>=4)continue;seen.add(key);const customer=db.clienti.find(c=>c.id===r.clienteId);const site=customer?.cantieri.find(s=>s.id===r.cantiereId);if(!customer||customer.archiviato||site?.stato==='CHIUSO')continue;const b=el('button','chip',site?`${customer.nome} · ${site.nome}${r.internoCodice?' · '+r.internoCodice:''}`:`${customer.nome} · presso cliente`);b.onclick=()=>{$('customer-select').value=customer.id;renderSelects();$('site-select').value=site?.id||'';renderSelects();$('room-select').value=r.internoId||'';};root.append(b);}}
+  let customerAliases = new Map();
+  let aliasGroup = '';
+  function aliasScope(){return cloudMembership ? CloudRegistro.currentUserId()+'/'+cloudMembership.workspace_id : '';}
+  async function loadAliases(){
+    const scope=aliasScope();
+    if(aliasGroup!==scope){customerAliases.clear();aliasGroup=scope;}
+    if(!scope||cloudMembership.status!=='active')return;
+    try {
+      const rows=await CloudRegistro.getAliases(cloudMembership.workspace_id);
+      if(scope===aliasScope()){customerAliases=new Map(rows.map(row=>[row.customer_id,row.nickname]));renderCustomers();renderSelects();}
+    } catch(error){console.warn('Nomi personali non disponibili',error.message);}
+  }
+  function customerLabel(c){const alias=customerAliases.get(c.id);return alias ? c.nome+' · '+alias : c.nome;}
+  async function editAlias(c){
+    const scope=aliasScope(),name=prompt('Come lo chiamo io (vuoto per rimuovere)',customerAliases.get(c.id)||'');
+    if(name===null)return;
+    if(name.trim().length>120){notify('Usa al massimo 120 caratteri.');return;}
+    try{
+      await CloudRegistro.setAlias(cloudMembership.workspace_id,c.id,name.trim());
+      if(scope===aliasScope()){customerAliases.set(c.id,name.trim());renderCustomers();renderSelects();}
+    }catch(error){notify('Nome personale non salvato. '+error.message);}
+  }
   function renderCustomers(){
     const root=$('customer-list');root.replaceChildren();
     if(!db.clienti.length){root.append(el('div','empty','Ancora nessun cliente. Aggiungine uno per iniziare.'));return;}
-    for(const c of db.clienti){
-      const card=el('article','customer-card'),head=el('div','row-between'),name=el('strong','',c.nome),actions=el('div','row-actions');
+    const archived=$('customer-status').value==='archive';
+    const query=$('customer-search').value.trim().toLocaleLowerCase('it');
+    const matches=db.clienti.filter(c=>Boolean(c.archiviato)===archived&&customerLabel(c).toLocaleLowerCase('it').includes(query));
+    if(!matches.length)root.append(el('p','hint','Nessun cliente in questo elenco.'));
+    for(const c of matches){
+      const card=el('article','customer-card'),head=el('div','row-between'),name=el('strong','',customerLabel(c)),actions=el('div','row-actions');
       const customerPhotos=el('button','mini-button',`Foto cliente${c.fotoData?.length?` · ${c.fotoData.length}`:''}`);customerPhotos.onclick=()=>openPhotoManager(c.id,null);
-      if(puoModificareClienti()){const siteBtn=el('button','mini-button','＋ Cantiere');siteBtn.onclick=()=>addSite(c.id);actions.append(siteBtn);}
+      if(cloudMembership?.status==='active'){
+        const alias=el('button','mini-button','Nome personale');alias.onclick=()=>editAlias(c);actions.append(alias);
+      }
+      if(puoModificareClienti()){
+        const toggle=el('button','mini-button',archived?'Riattiva':'Archivia');
+        toggle.onclick=()=>{
+          const count=c.cantieri.filter(s=>s.stato==='ATTIVO').length;
+          if(!confirm((archived?'Riattivare ':'Archiviare ')+c.nome+' per tutto il gruppo? Cantieri attivi: '+count))return;
+          c.archiviato=!archived;saveDb();
+        };actions.append(toggle);
+      }
+      if(!archived&&puoModificareClienti()){const siteBtn=el('button','mini-button','＋ Cantiere');siteBtn.onclick=()=>addSite(c.id);actions.append(siteBtn);}
       if(puoEliminareClienti()){const del=el('button','mini-button danger','Elimina');del.onclick=()=>deleteCustomer(c.id);actions.append(del);}
       if(!c.cantieri.length&&canOpenWorkGrid()){const work=el('button','mini-button','Avanzamento');work.onclick=()=>openWorkGrid(c.id,'');actions.append(work);}
       actions.prepend(customerPhotos);head.append(name,actions);card.append(head);
@@ -444,7 +482,13 @@
       root.append(card);
     }
   }
-  function addCustomer(){if(!puoModificareClienti()){notify('Non hai il permesso di modificare clienti e cantieri.');return;}const name=prompt('Nome cliente o azienda');if(!name?.trim())return;db.clienti.push({id:uid('cl'),nome:name.trim(),cantieri:[]});saveDb();}
+  function addCustomer(){if(!puoModificareClienti()){notify('Non hai il permesso di modificare clienti e cantieri.');return;}const name=prompt('Nome cliente o azienda');if(!name?.trim())return;const key=s=>s.trim().replace(/\s+/g,' ').toLocaleLowerCase('it');
+    const existing=db.clienti.find(c=>key(c.nome)===key(name));
+    if(existing&&!confirm('Cliente già presente'+(existing.archiviato?' tra gli archiviati':'')+'. Creare un omonimo? Annulla per vedere il cliente esistente.')){
+      $('customer-status').value=existing.archiviato?'archive':'active';$('customer-search').value=existing.nome;renderCustomers();return;
+    }
+    $('customer-status').value='active';$('customer-search').value='';
+    db.clienti.push({id:uid('cl'),nome:name.trim(),cantieri:[]});saveDb();}
   function addSite(customerId){if(!puoModificareClienti()){notify('Non hai il permesso di modificare clienti e cantieri.');return;}const name=prompt('Nome cantiere');if(!name?.trim())return;const c=db.clienti.find(x=>x.id===customerId);if(c)c.cantieri.push({id:uid('ca'),nome:name.trim(),stato:'ATTIVO',interni:[],fotoPaths:[],quadroElettrico:[],fotoData:[]});saveDb();}
   function addRoom(customerId,siteId){if(!puoModificareClienti()){notify('Non hai il permesso di modificare clienti e cantieri.');return;}const code=prompt('Codice interno / appartamento');if(!code?.trim())return;const site=findSite(customerId,siteId);if(site)site.interni.push({id:uid('in'),codice:code.trim()});saveDb();}
   function addPanelPart(customerId,siteId){if(!puoModificareClienti()){notify('Non hai il permesso di modificare clienti e cantieri.');return;}const site=findSite(customerId,siteId);if(!site)return;const tipologia=prompt('Tipologia componente (es. differenziale, SPD)');if(!tipologia?.trim())return;const descrizione=prompt('Descrizione / modello');if(!descrizione?.trim())return;const quantita=Number(prompt('Quantità','1'));if(!Number.isInteger(quantita)||quantita<1||quantita>10000){notify('Quantità non valida.');return;}site.quadroElettrico.push({id:uid('comp'),tipologia:tipologia.trim(),descrizione:descrizione.trim(),quantita});saveDb();}
@@ -474,7 +518,7 @@
 
     const isWork = selectedType === 'LAVORO';
     const client = isWork ? db.clienti.find(item => item.id === $('customer-select').value) : null;
-    if (isWork && !client) { notify('Seleziona un cliente.'); return; }
+    if (isWork && (!client || client.archiviato)) { notify('Seleziona un cliente.'); return; }
     const site = client?.cantieri.find(item => item.id === $('site-select').value);
     const room = site?.interni.find(item => item.id === $('room-select').value);
     const expense = isWork ? Number(String($('expenses').value || 0).replace(',', '.')) : 0;
@@ -843,6 +887,7 @@
     $('cloud-upload-local').onclick=uploadLocalArchive;
     $('cloud-cancel').onclick=async()=>{await CloudRegistro.signOut();cloudMembership=null;accountMemberships=[];platformMaster=false;workspaceDbKey=KEY;$('cloud-choice').hidden=true;$('auth-password').value='';await showAccountLogin('Accesso annullato.');};
     document.querySelectorAll('.nav-button').forEach(b=>b.addEventListener('click',()=>nav(b.dataset.screen)));
+    $('customer-status').onchange=renderCustomers;$('customer-search').oninput=renderCustomers;
     $('profile-button').onclick=openSettings;$('profile-name').onclick=openSettings;$('settings-open').onclick=openSettings;$('settings-close').onclick=$('settings-cancel').onclick=()=>$('settings-modal').hidden=true;$('settings-modal').onclick=e=>{if(e.target===$('settings-modal'))$('settings-modal').hidden=true;};$('settings-save').onclick=saveSettings;
     $('add-customer').onclick=addCustomer;$('customer-select').onchange=renderSelects;$('site-select').onchange=renderSelects;$('photo-customer').onchange=()=>{renderPhotoSites();renderPhotos();};$('photo-site').onchange=renderPhotos;$('panel-customer').onchange=renderPanelSites;$('panel-site').onchange=renderPanelSites;$('panel-save-customer').onchange=renderPanelSites;
     $('close-photo-modal').onclick=()=>{$('photo-modal').hidden=true;};$('photo-modal').onclick=e=>{if(e.target===$('photo-modal'))$('photo-modal').hidden=true;};$('undo-import').onclick=undoLastImport;

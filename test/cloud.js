@@ -274,6 +274,7 @@
   }
   function comparableClient(client) {
     const { fotoPaths, fotoData, fotoCloudIds, ...rest } = client || {};
+    if (!rest.archiviato) delete rest.archiviato;
     if (Array.isArray(rest.cantieri)) rest.cantieri = rest.cantieri.map(site => {
       const { fotoPaths: _paths, fotoData: _data, fotoCloudIds: _ids, ...cleanSite } = site || {};
       return cleanSite;
@@ -430,6 +431,8 @@
   }
   function currentWorkspaceDocumentUpdatedAt() { return workspaceDocumentUpdatedAt; }
   globalThis.CloudRegistro = {
+    getAliases: workspace => api('/rest/v1/customer_aliases?'+new URLSearchParams({select:'customer_id,nickname',workspace_id:'eq.'+workspace,user_id:'eq.'+session.user.id})),
+    setAlias: (workspace,customer,nickname) => api('/rest/v1/customer_aliases?on_conflict=workspace_id,user_id,customer_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({workspace_id:workspace,user_id:session.user.id,customer_id:customer,nickname})}),
     siteWork: (workspace, args) => api('/rest/v1/rpc/site_work', {method:'POST', body:JSON.stringify({...args,p_workspace:workspace})}),
     signIn, requestPasswordReset, consumeAuthLink, completeInvite, cancelAuthSetup, restoreSession, signOut, memberships, isPlatformMaster, createWorkspace, listWorkspaces, loadWorkspace, syncWorkspace, deleteOwnReport,
     configureWorker, currentWorkerUrl, listMembers, inviteMember, updateMember, listPhotos, fetchPhoto, uploadPhoto, deletePhoto,

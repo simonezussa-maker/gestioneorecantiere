@@ -87,7 +87,13 @@
       <div class="progress-wrap"><div class="progress-label"><span>Ore ordinarie / obiettivo feriale</span><span id="progress-text">0 / 0 h</span></div><div class="progress"><i id="progress-bar"></i></div></div>
       <button class="button secondary wide" id="check-gaps">Controlla giornate mancanti</button>
       <div id="report-list" class="stack"></div>
-      <div class="action-row"><button class="button secondary" id="export-csv">Esporta CSV</button><button class="button secondary" id="print-report">Stampa / PDF</button></div>
+      <div class="action-row"><button class="button secondary" id="export-csv">Esporta CSV</button><button class="button secondary" id="print-report">Esporta PDF</button></div>
+      <div id="report-pdf-actions" class="card" hidden>
+        <p id="report-pdf-label" role="status" aria-live="polite"></p>
+        <p class="hint">Apri il documento per stamparlo; su iPhone usa Condividi per inviarlo o salvarlo in File.</p>
+        <div class="action-row"><a class="button secondary" id="report-pdf-open" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">Apri / Stampa</a><a class="button secondary" id="report-pdf-save" style="text-decoration:none;text-align:center">Salva PDF</a></div>
+        <div class="action-row"><button type="button" class="button primary" id="report-pdf-share" hidden>Condividi PDF</button><button type="button" class="button secondary" id="report-pdf-close">Chiudi</button></div>
+      </div>
     </section>
 
     <section class="screen" id="screen-tools">
@@ -216,6 +222,8 @@
   <dialog id="work-dialog" style="padding:0;border:0;width:100%;height:100%;max-width:100%;max-height:100%;margin:0"><iframe title="Avanzamento cantiere" id="work-frame" style="display:block;border:0;width:100%;height:100%"></iframe></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="cloud.js?v=12" defer></script>
-  <script src="app.js?v=28" defer></script>
+  <script src="vendor/pdf-lib.min.js?v=1" defer></script>
+  <script src="registro-pdf.js?v=1" defer></script>
+  <script src="app.js?v=29" defer></script>
 </body>
 </html>

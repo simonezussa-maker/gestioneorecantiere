@@ -58,7 +58,13 @@
       <div class="progress-wrap"><div class="progress-label"><span>Ore ordinarie / obiettivo feriale</span><span id="progress-text">0 / 0 h</span></div><div class="progress"><i id="progress-bar"></i></div></div>
       <button class="button secondary wide" id="check-gaps">Controlla giornate mancanti</button>
       <div id="report-list" class="stack"></div>
-      <div class="action-row"><button class="button secondary" id="export-csv">Esporta CSV</button><button class="button secondary" id="print-report">Stampa / PDF</button></div>
+      <div class="action-row"><button class="button secondary" id="export-csv">Esporta CSV</button><button class="button secondary" id="print-report">Esporta PDF</button></div>
+      <div id="report-pdf-actions" class="card" hidden>
+        <p id="report-pdf-label" role="status" aria-live="polite"></p>
+        <p class="hint">Apri il documento per stamparlo; su iPhone usa Condividi per inviarlo o salvarlo in File.</p>
+        <div class="action-row"><a class="button secondary" id="report-pdf-open" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">Apri / Stampa</a><a class="button secondary" id="report-pdf-save" style="text-decoration:none;text-align:center">Salva PDF</a></div>
+        <div class="action-row"><button type="button" class="button primary" id="report-pdf-share" hidden>Condividi PDF</button><button type="button" class="button secondary" id="report-pdf-close">Chiudi</button></div>
+      </div>
     </section>
 
     <section class="screen" id="screen-tools">
@@ -151,6 +157,8 @@
   <section id="material-detail-modal" class="photo-modal" hidden aria-labelledby="material-detail-title" role="dialog" aria-modal="true"><div class="photo-dialog"><div class="row-between"><h2 id="material-detail-title">Dettagli articolo</h2><button id="material-detail-close" class="mini-button" aria-label="Chiudi dettagli articolo">✕</button></div><p class="hint" id="material-detail-hint"></p><div id="material-detail-color-field"><label class="field-label" for="material-detail-color">Colore</label><select id="material-detail-color"></select></div><div id="material-detail-brand-fields"><label class="field-label" for="material-detail-brand">Marca</label><input id="material-detail-brand" maxlength="100" list="material-brand-options"><datalist id="material-brand-options"></datalist><label class="field-label" for="material-detail-series">Serie</label><input id="material-detail-series" maxlength="100" list="material-series-options"><datalist id="material-series-options"></datalist></div><div class="action-row"><button class="button secondary" id="material-detail-cancel" type="button">Annulla</button><button class="button primary" id="material-detail-save" type="button">Salva</button></div></div></section>
 <div id="toast" role="status" aria-live="polite"></div>
   <script src="local-mode.js?v=1" defer></script>
-  <script src="app.js?v=21" defer></script>
+  <script src="vendor/pdf-lib.min.js?v=1" defer></script>
+  <script src="registro-pdf.js?v=1" defer></script>
+  <script src="app.js?v=22" defer></script>
 </body>
 </html>

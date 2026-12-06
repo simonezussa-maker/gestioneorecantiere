@@ -240,7 +240,7 @@
     if (siteId) headers['X-Site-Id'] = siteId;
     return workerApi('/photos', { method: 'POST', headers, body: blob });
   }
-  async function loadWorkspace(workspaceId) {
+  async function loadWorkspace(workspaceId, commitStamp=true) {
     if (!session) throw Error('Accedi per continuare.');
     const workspaceQuery = new URLSearchParams({ select: 'document,updated_at', workspace_id: `eq.${workspaceId}`, limit: '1' });
     let documentRow = null;
@@ -248,7 +248,8 @@
     catch (error) {
       if (!/permission|policy|row-level|403/i.test(error.message)) throw error;
     }
-    workspaceDocumentUpdatedAt = documentRow?.updated_at || null;
+    const remoteStamp = documentRow?.updated_at || null;
+    if(commitStamp) workspaceDocumentUpdatedAt = remoteStamp;
     const reportQuery = new URLSearchParams({
       select: 'id,workspace_id,owner_user_id,report_date,customer_id,customer_name,site_id,site_name,internal_id,internal_code,report_type,hours,notes,expenses,created_at,updated_at',
       workspace_id: `eq.${workspaceId}`,
@@ -265,7 +266,7 @@
     let settings = null;
     try { settings = (await api(`/rest/v1/user_settings?${settingsQuery}`))[0] || null; }
     catch { /* Settings may not exist until the first save. */ }
-    return { document: documentRow?.document || null, documentUpdatedAt: workspaceDocumentUpdatedAt, reports, settings };
+    return { document: documentRow?.document || null, documentUpdatedAt: remoteStamp, reports, settings };
   }
   function stableJson(value) {
     if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
@@ -357,22 +358,76 @@
     notes: report.note || '',
     expenses: report.speseAnticipate || 0
   });
+  // Compare only editable report fields, never overwrite a whole stale register.
+  function reportSignature(row) {
+    return stableJson({
+      report_date:String(row.report_date||''),customer_id:String(row.customer_id||'ASSENTE'),
+      customer_name:String(row.customer_name||'Non Specificato'),site_id:row.site_id||null,
+      site_name:row.site_name||null,internal_id:row.internal_id||null,internal_code:row.internal_code||null,
+      report_type:String(row.report_type||'LAVORO'),hours:Number(row.hours)||0,
+      notes:String(row.notes||''),expenses:Number(row.expenses)||0
+    });
+  }
+  function ownReportQuery(workspaceId, reportId, stamp) {
+    const query=new URLSearchParams({workspace_id:'eq.'+workspaceId,owner_user_id:'eq.'+session.user.id,id:'eq.'+reportId});
+    if(stamp!==undefined) query.set('updated_at','eq.'+stamp);
+    return '/rest/v1/reports?'+query;
+  }
+  function rememberReport(report,row) {
+    report.owner_user_id=row.owner_user_id;
+    report.inseritoAlle=Date.parse(row.created_at)||report.inseritoAlle||0;
+    report.cloudReportBase=reportSignature(row);
+    report.cloudNew=false;
+  }
+  function reportConflictMessage(report) {
+    return 'Conflitto sul rapportino del '+report.data+' ('+report.clienteNome+'). Nessuna versione del rapportino è stata sovrascritta.';
+  }
+  function reportConflict(report,remote,workspaceId,owner) {
+    const error=Error(reportConflictMessage(report));
+    error.reportConflict={id:report.id,workspaceId,owner,wanted:reportSignature(reportToRow(workspaceId,report)),remote:remote?{...remote}:null};
+    return error;
+  }
   async function saveReports(workspaceId, reports) {
-    const own = reports.filter(report => !report.owner_user_id || report.owner_user_id === session.user.id);
-    const rows = own.map(report => reportToRow(workspaceId, report));
-    if (rows.length) {
-      await api('/rest/v1/reports?on_conflict=id', {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(rows)
-      });
+    const owner=session.user.id;
+    for(const report of reports.filter(r=>!r.owner_user_id||r.owner_user_id===owner)){
+      if(session?.user?.id!==owner) throw Error('Account cambiato durante la sincronizzazione.');
+      const wanted=reportToRow(workspaceId,report),signature=reportSignature(wanted),base=report.cloudReportBase;
+      if(base&&signature===base)continue;
+      const remote=(await api(ownReportQuery(workspaceId,report.id))||[])[0];
+      if(session?.user?.id!==owner)throw Error('Account cambiato durante la sincronizzazione.');
+      if(remote&&reportSignature(remote)===signature){rememberReport(report,remote);continue;}
+      if(remote ? (!base||reportSignature(remote)!==base) : (base||!report.cloudNew)){
+        throw reportConflict(report,remote,workspaceId,owner);
+      }
+      let rows;
+      if(remote){
+        if(!remote.updated_at)throw Error('Versione del rapportino non disponibile.');
+        rows=await api(ownReportQuery(workspaceId,report.id,remote.updated_at),{
+          method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(wanted)
+        });
+      }else{
+        const insert={...wanted};
+        if(report.inseritoAlle>0)insert.created_at=new Date(report.inseritoAlle).toISOString();
+        rows=await api('/rest/v1/reports',{
+          method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(insert)
+        });
+      }
+      if(!Array.isArray(rows)||rows.length!==1){
+        const latest=(await api(ownReportQuery(workspaceId,report.id))||[])[0];
+        throw reportConflict(report,latest,workspaceId,owner);
+      }
+      rememberReport(report,rows[0]);
     }
   }
-  async function deleteOwnReport(workspaceId, reportId) {
-    const query = new URLSearchParams({
-      id: `eq.${reportId}`, workspace_id: `eq.${workspaceId}`, owner_user_id: `eq.${session.user.id}`
-    });
-    await api(`/rest/v1/reports?${query}`, { method: 'DELETE' });
+  async function deleteOwnReport(workspaceId, report) {
+    const owner=session.user.id;
+    const remote=(await api(ownReportQuery(workspaceId,report.id))||[])[0];
+    if(!remote)return;
+    if(session?.user?.id!==owner)throw Error('Account cambiato durante la sincronizzazione.');
+    const base=report.cloudReportBase||reportSignature(reportToRow(workspaceId,report));
+    if(reportSignature(remote)!==base||!remote.updated_at)throw Error(reportConflictMessage(report));
+    const rows=await api(ownReportQuery(workspaceId,report.id,remote.updated_at),{method:'DELETE',headers:{Prefer:'return=representation'}});
+    if(!Array.isArray(rows)||rows.length!==1)throw Error(reportConflictMessage(report));
   }
   async function saveSettings(workspaceId, settings) {
     const row = {
@@ -425,8 +480,8 @@
   function currentSession() { return session; }
   function currentUserId() { return session?.user?.id || null; }
   function currentUserEmail() { return session?.user?.email || ''; }
-  async function loadWorkspaceForMembership(membership) {
-    const result = await loadWorkspace(membership.workspace_id);
+  async function loadWorkspaceForMembership(membership, commitStamp=true) {
+    const result = await loadWorkspace(membership.workspace_id,commitStamp);
     return { ...result, workspaceId: membership.workspace_id };
   }
   function currentWorkspaceDocumentUpdatedAt() { return workspaceDocumentUpdatedAt; }
@@ -437,6 +492,6 @@
     signIn, requestPasswordReset, consumeAuthLink, completeInvite, cancelAuthSetup, restoreSession, signOut, memberships, isPlatformMaster, createWorkspace, listWorkspaces, loadWorkspace, syncWorkspace, deleteOwnReport,
     configureWorker, currentWorkerUrl, listMembers, inviteMember, updateMember, listPhotos, fetchPhoto, uploadPhoto, deletePhoto,
     loadWorkspaceForMembership, currentSession, currentUserId, currentUserEmail,
-    currentWorkspaceDocumentUpdatedAt
+    currentWorkspaceDocumentUpdatedAt, acceptWorkspaceDocumentStamp: stamp => { workspaceDocumentUpdatedAt=stamp; }, reportSignature, localReportSignature: report => reportSignature(reportToRow('',report))
   };
 })();

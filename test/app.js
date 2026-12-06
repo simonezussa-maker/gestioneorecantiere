@@ -56,6 +56,8 @@
   }
   function cloudSnapshotKey(){return cloudMembership?.workspace_id?`${CLOUD_SNAPSHOT_KEY}:${CloudRegistro.currentUserId()}:${cloudMembership.workspace_id}`:CLOUD_SNAPSHOT_KEY;}
   function workspaceReadyKey(workspaceId=cloudMembership?.workspace_id){return `registro_ore_test_workspace_ready:${CloudRegistro.currentUserId()}:${workspaceId||'local'}`;}
+  function workspaceStampKey(workspaceId){return workspaceReadyKey(workspaceId)+':documentStamp';}
+  function rememberWorkspaceStamp(workspaceId,stamp){CloudRegistro.acceptWorkspaceDocumentStamp(stamp);if(stamp)localStorage.setItem(workspaceStampKey(workspaceId),stamp);else localStorage.removeItem(workspaceStampKey(workspaceId));}
   function workspacePendingKey(workspaceId=cloudMembership?.workspace_id){return `registro_ore_test_workspace_pending:${CloudRegistro.currentUserId()}:${workspaceId||'local'}`;}
   function workspaceIsReady(workspaceId){return localStorage.getItem(workspaceReadyKey(workspaceId))==='1';}
   function setWorkspaceReady(workspaceId,ready=true){localStorage.setItem(workspaceReadyKey(workspaceId),ready?'1':'0');}
@@ -110,11 +112,41 @@
   }
   function puoModificareClienti(){return !cloudMembership||(cloudMembership.status==='active'&&Boolean(cloudMembership.can_edit_clients));}
   function puoEliminareClienti(){return !cloudMembership||(cloudMembership.status==='active'&&Boolean(cloudMembership.can_delete_clients));}
-  function mapCloudReports(rows){return rows.map(row=>({id:String(row.id),owner_user_id:row.owner_user_id,data:String(row.report_date),clienteId:String(row.customer_id||'ASSENTE'),clienteNome:String(row.customer_name||'Non Specificato'),cantiereId:row.site_id||null,cantiereNome:row.site_name||null,internoId:row.internal_id||null,internoCodice:row.internal_code||null,tipologia:String(row.report_type||'LAVORO'),ore:Number(row.hours)||0,note:String(row.notes||''),speseAnticipate:Number(row.expenses)||0}));}
+  function mapCloudReports(rows){return rows.map(row=>({id:String(row.id),owner_user_id:row.owner_user_id,inseritoAlle:Date.parse(row.created_at)||0,cloudReportBase:CloudRegistro.reportSignature(row),cloudNew:false,data:String(row.report_date),clienteId:String(row.customer_id||'ASSENTE'),clienteNome:String(row.customer_name||'Non Specificato'),cantiereId:row.site_id||null,cantiereNome:row.site_name||null,internoId:row.internal_id||null,internoCodice:row.internal_code||null,tipologia:String(row.report_type||'LAVORO'),ore:Number(row.hours)||0,note:String(row.notes||''),speseAnticipate:Number(row.expenses)||0}));}
   function keepLocalPhotos(cloudClients){
     const localById=new Map(db.clienti.map(customer=>[customer.id,customer]));
     return cloudClients.map(customer=>{const local=localById.get(customer.id);if(!local)return customer;const localSites=new Map((local.cantieri||[]).map(site=>[site.id,site]));return {...customer,fotoData:local.fotoData||[],fotoCloudIds:local.fotoCloudIds||[],cantieri:(customer.cantieri||[]).map(site=>({...site,fotoData:localSites.get(site.id)?.fotoData||[],fotoCloudIds:localSites.get(site.id)?.fotoCloudIds||[]}))};});
   }
+  let pendingReportConflict=null;
+  function showReportConflict(conflict){
+    if(!conflict||cloudMembership?.workspace_id!==conflict.workspaceId||CloudRegistro.currentUserId()!==conflict.owner)return;
+    const local=db.rapportini.find(r=>r.id===conflict.id);
+    if(!local||CloudRegistro.localReportSignature(local)!==conflict.wanted)return;
+    pendingReportConflict=conflict;
+    const describe=r=>r?[
+      r.data,r.clienteNome+(r.cantiereNome?' · '+r.cantiereNome:''),
+      fmt(r.ore)+' h · Spese €'+fmt(r.speseAnticipate),r.tipologia,r.note||'Nessuna nota'
+    ].join('\n'):'Rapportino eliminato dal gruppo.';
+    $('report-conflict-local').textContent=describe(local);
+    $('report-conflict-remote').textContent=describe(conflict.remote?mapCloudReports([conflict.remote])[0]:null);
+    $('report-conflict-modal').hidden=false;
+  }
+  async function chooseReportConflict(keepLocal){
+    const conflict=pendingReportConflict;
+    $('report-conflict-modal').hidden=true;pendingReportConflict=null;
+    if(!conflict||cloudMembership?.status!=='active'||!canWriteReports||cloudMembership.workspace_id!==conflict.workspaceId||CloudRegistro.currentUserId()!==conflict.owner)return;
+    const local=db.rapportini.find(r=>r.id===conflict.id);
+    if(!local||CloudRegistro.localReportSignature(local)!==conflict.wanted){notify('Il rapportino locale è cambiato. Premi Sincronizza per confrontare di nuovo.');return;}
+    if(keepLocal){
+      local.cloudReportBase=conflict.remote?CloudRegistro.reportSignature(conflict.remote):null;
+      local.cloudNew=!conflict.remote;
+    }else if(conflict.remote){
+      const remote=mapCloudReports([conflict.remote])[0];
+      db.rapportini=db.rapportini.map(r=>r.id===local.id?remote:r);
+    }else db.rapportini=db.rapportini.filter(r=>r.id!==local.id);
+    await saveDb();
+  }
+  function canEditReport(report){return !!report&&(!cloudMembership||(cloudMembership.status==='active'&&canWriteReports&&(!report.owner_user_id||report.owner_user_id===CloudRegistro.currentUserId())));}
   async function syncCloudNow(showSuccess=true){
     if(cloudSyncFlight)return cloudSyncFlight;
     if(!cloudMembership||cloudMembership.status!=='active'||!navigator.onLine){renderCloudSyncStatus();return false;}
@@ -124,7 +156,7 @@
     cloudSyncFlight=(async()=>{
       try{
         if(!workspaceHasPendingSync(workspaceId)){
-          const remote=await CloudRegistro.loadWorkspaceForMembership(cloudMembership);
+          const remote=await CloudRegistro.loadWorkspaceForMembership(cloudMembership,false);
           if(!current()||localSyncRevision!==revision)return false;
           await applyRemoteArchive(remote,false,revision);cloudPhotoMetadataWorkspace='';await loadCloudPhotoMetadata();renderPhotos();
           if(showSuccess)notify('Archivio aggiornato dal gruppo.');
@@ -132,13 +164,14 @@
         }
         const photosChanged=await CloudRegistro.syncWorkspace(workspaceId,cloudMembership,db);
         if(!current())return false;
-        if(photosChanged){await saveDb(false);cloudPhotoMetadataWorkspace='';await loadCloudPhotoMetadata();renderPhotos();}
-        setWorkspaceReady(workspaceId);if(localSyncRevision===revision)setWorkspacePendingSync(false,workspaceId);
+        if(!await saveDb(false))throw Error('Salvataggio locale delle versioni non riuscito.');
+        if(photosChanged){cloudPhotoMetadataWorkspace='';await loadCloudPhotoMetadata();renderPhotos();}
+        rememberWorkspaceStamp(workspaceId,CloudRegistro.currentWorkspaceDocumentUpdatedAt());setWorkspaceReady(workspaceId);if(localSyncRevision===revision)setWorkspacePendingSync(false,workspaceId);
         markCloudSyncTime(workspaceId);
         if(showSuccess)notify('Archivio sincronizzato.');
         return true;
       }catch(error){
-        if(current())cloudSyncError=error.message;
+        if(current()){cloudSyncError=error.message;if(error.reportConflict)showReportConflict(error.reportConflict);}
         console.error('Sincronizzazione cloud non riuscita',error);
         notify(`Dati conservati sul dispositivo. Sync non riuscita: ${error.message}`);
         return false;
@@ -157,13 +190,15 @@
     $('cloud-choice-summary').textContent=`Su questo dispositivo: ${db.clienti.length} clienti, ${db.rapportini.length} rapportini e ${localPhotos} foto. Nel gruppo: ${(remote.document?.clienti||[]).length} clienti e ${(remote.reports||[]).length} rapportini visibili.`;
   }
   async function applyRemoteArchive(remote,showSuccess=true,expectedRevision=null){
-    const current=cloudMembership;await saveCloudSnapshot();
+    const current=cloudMembership,user=CloudRegistro.currentUserId();await saveCloudSnapshot();
+    if(current!==cloudMembership||user!==CloudRegistro.currentUserId())throw Error('Account cambiato durante la sincronizzazione.');
     if(expectedRevision!==null&&localSyncRevision!==expectedRevision)throw Error('Sono presenti nuove modifiche locali da inviare.');
     const localPhotos=current?.status==='suspended'?db.clienti:keepLocalPhotos(remote.document?.clienti||[]);
     db=normalizeDb({nomeOperaio:remote.settings?.display_name||db.nomeOperaio,orePredefiniteRapportino:Number(remote.settings?.default_report_hours)||8.5,tariffaStraordinarioEuroOra:Number(remote.settings?.overtime_rate_eur)||0,clienti:localPhotos,rapportini:mapCloudReports(remote.reports||[]),listaSpesa:db.listaSpesa,quadriSalvati:Array.isArray(remote.document?.quadriSalvati)?remote.document.quadriSalvati:db.quadriSalvati});
     if(!await saveDb(false)){throw Error('Non sono riuscito a salvare i dati scaricati sul dispositivo.');}
-    if(current?.workspace_id){setWorkspaceReady(current.workspace_id);setWorkspacePendingSync(false,current.workspace_id);markCloudSyncTime(current.workspace_id);}
-    setAccountPermissions(current);$('cloud-choice').hidden=true;hours=remainingHoursForDate();updateHours();renderAll();if(showSuccess)notify('Archivio del gruppo caricato. Le foto locali restano disponibili; quelle condivise si aprono dalla galleria.');
+    if(current!==cloudMembership||user!==CloudRegistro.currentUserId())throw Error('Account cambiato durante la sincronizzazione.');
+    if(current?.workspace_id){rememberWorkspaceStamp(current.workspace_id,remote.documentUpdatedAt);setWorkspaceReady(current.workspace_id);if(expectedRevision===null||localSyncRevision===expectedRevision)setWorkspacePendingSync(false,current.workspace_id);markCloudSyncTime(current.workspace_id);}
+    setAccountPermissions(current);$('cloud-choice').hidden=true;if(expectedRevision===null||!document.querySelector('#screen-entry.active')){hours=remainingHoursForDate();updateHours();}renderAll();if(showSuccess)notify('Archivio del gruppo caricato. Le foto locali restano disponibili; quelle condivise si aprono dalla galleria.');
   }
   async function uploadLocalArchive(){
     await saveCloudSnapshot();setWorkspacePendingSync(true);if(await syncCloudNow(true)){$('cloud-choice').hidden=true;setAccountPermissions(cloudMembership);}else $('cloud-choice').hidden=false;
@@ -173,10 +208,15 @@
     setAccountPermissions(membership);
     if(membership.status==='active')readCloudSnapshot().then(snapshot=>{$('account-restore').hidden=!snapshot;});
     if(membership.status==='invited'){throw Error('Invito non ancora attivo. Completa la verifica dell’email e accedi di nuovo.');}
-    const remote=await CloudRegistro.loadWorkspaceForMembership(membership);pendingRemoteArchive=remote;
+    CloudRegistro.acceptWorkspaceDocumentStamp(localStorage.getItem(workspaceStampKey(membership.workspace_id))||null);
+    const remote=await CloudRegistro.loadWorkspaceForMembership(membership,false);pendingRemoteArchive=remote;
     if(membership.status==='suspended'){await applyRemoteArchive(remote);return;}
     const remoteCount=(remote.document?.clienti?.length||0)+(remote.reports?.length||0),localCount=db.clienti.length+db.rapportini.length;
-    if(workspaceIsReady(membership.workspace_id)&&!workspaceHasPendingSync(membership.workspace_id)){await applyRemoteArchive(remote,false);return;}
+    if(workspaceIsReady(membership.workspace_id)){
+      if(!workspaceHasPendingSync(membership.workspace_id)){await applyRemoteArchive(remote,false);return;}
+      // Preserve the local queue and its original report/document versions across restart.
+      $('cloud-choice').hidden=true;renderCloudSyncStatus();if(navigator.onLine)await syncCloudNow(false);return;
+    }
     if(remoteCount===0&&localCount===0){await saveCloudSnapshot();setWorkspacePendingSync(true,membership.workspace_id);await syncCloudNow(false);setAccountPermissions(membership);return;}
     cloudArchiveSummary(remote);$('cloud-choice').hidden=false;
   }
@@ -415,7 +455,7 @@
     const result=new Map(),currentUserId=CloudRegistro.currentUserId()||'local';
     const groups=groupBy(db.rapportini,report=>JSON.stringify([report.data,report.owner_user_id||currentUserId]));
     for(const rows of groups.values()){
-      for(const [id,hours]of distribution(rows))result.set(id,hours);
+      for(const [id,hours]of distribution(rows.map((r,index)=>({r,index})).sort((a,b)=>(Number(a.r.inseritoAlle)||0)-(Number(b.r.inseritoAlle)||0)||a.index-b.index).map(x=>x.r)))result.set(id,hours);
     }
     return result;
   }
@@ -500,7 +540,7 @@
   function remainingHoursForDate(iso=$('report-date').value){const dateText=dateDisplay(iso),userId=CloudRegistro.currentUserId(),used=db.rapportini.filter(report=>report.data===dateText&&report.tipologia==='LAVORO'&&(!report.owner_user_id||!userId||report.owner_user_id===userId)).reduce((sum,report)=>sum+Number(report.ore||0),0);return Math.max(0,Number(db.orePredefiniteRapportino||8.5)-used);}
   function refreshHoursFromDailyRemainder(){if(selectedType==='LAVORO'){hours=remainingHoursForDate();updateHours();}}
   function setType(type){selectedType=type;document.querySelectorAll('[data-type]').forEach(b=>b.classList.toggle('active',b.dataset.type===type));$('work-fields').hidden=type!=='LAVORO';$('expenses-field').hidden=type!=='LAVORO';if(type!=='LAVORO'){$('expenses').value='0';$('notes').value=`Giornata di ${type}`;hours=8;}else{$('notes').value='';hours=remainingHoursForDate();}updateHours();}
-  function updateHours(){ $('hours-value').textContent=Number(hours).toLocaleString('it-IT',{maximumFractionDigits:1});document.querySelectorAll('[data-hours]').forEach(b=>b.classList.toggle('active',Number(b.dataset.hours)===hours)); }
+  function updateHours(){ $('hours-value').textContent=Number(hours).toLocaleString('it-IT',{maximumFractionDigits:2});document.querySelectorAll('[data-hours]').forEach(b=>b.classList.toggle('active',Number(b.dataset.hours)===hours)); }
   function validReportHours(value, expense) {
     if (!Number.isFinite(value) || value < 0 || value > 24) {
       notify('Inserisci un numero di ore tra 0 e 24.');
@@ -513,6 +553,7 @@
     return true;
   }
   function saveReport() {
+    if(cloudMembership&&(!canWriteReports||cloudMembership.status!=='active'))return;
     const date = $('report-date').value;
     if (!date) { notify('Seleziona una data valida.'); return; }
 
@@ -536,7 +577,7 @@
     );
     if (duplicate && !confirm('Hai già inserito una voce simile in questa data. Vuoi aggiungerne un’altra?')) return;
     db.rapportini.push({
-      id: uid('rap'), data: dateText, tipologia: selectedType,
+      id: uid('rap'), inseritoAlle:Date.now(), cloudNew:true, owner_user_id:author||undefined, data: dateText, tipologia: selectedType,
       clienteId: client?.id || 'ASSENTE', clienteNome: client?.nome || 'Non Specificato',
       cantiereId: site?.id ?? null, cantiereNome: site?.nome ?? null,
       internoId: room?.id ?? null, internoCodice: room?.codice ?? null,
@@ -552,14 +593,14 @@
     });
   }
   function copyLast(){const r=db.rapportini.at(-1);if(!r){notify('Non ci sono rapportini precedenti.');return;}setType(r.tipologia);hours=r.ore;updateHours();$('notes').value=r.note;$('expenses').value=r.speseAnticipate||0;if(r.tipologia==='LAVORO'){$('customer-select').value=r.clienteId;renderSelects();$('site-select').value=r.cantiereId||'';renderSelects();$('room-select').value=r.internoId||'';}notify('Configurazione precedente copiata.');}
-  function renderBoard(){const title=$('screen-title');if(title&&document.querySelector('.screen.active')?.id==='screen-board')title.textContent='Registro';$('profile-name').textContent=db.nomeOperaio;$('month-label').textContent=`${monthNames[month]} ${year}`;const ftype=$('filter-type').value,fcustomer=$('filter-customer').value,query=$('search').value.trim().toLocaleLowerCase('it');const filtered=db.rapportini.filter(r=>{const [d,m,y]=dateParts(r.data);return y===year&&m===month+1&&(ftype==='TUTTI'||r.tipologia===ftype)&&(!fcustomer||r.clienteId===fcustomer)&&(!query||[r.clienteNome,r.cantiereNome,r.internoCodice,r.note].some(x=>String(x||'').toLocaleLowerCase('it').includes(query)));});const allDist=distributionAll();let ordinary=0,overtime=0,expenses=0;for(const r of filtered){const split=allDist.get(r.id)||[r.ore,0];ordinary+=split[0];overtime+=split[1];expenses+=r.speseAnticipate||0;}const target=weekdaysElapsed(year,month)*8;$('total-ordinary').textContent=`${fmt(ordinary)} h`;$('total-overtime').textContent=`${fmt(overtime)} h`;$('overtime-value').textContent=db.tariffaStraordinarioEuroOra>0?`€ ${fmt(overtime*db.tariffaStraordinarioEuroOra)} stimati`:'';$('total-expenses').textContent=`€ ${fmt(expenses)}`;$('progress-text').textContent=`${fmt(ordinary)} / ${target} h`;$('progress-bar').style.width=`${Math.min(100,target?ordinary/target*100:0)}%`;const root=$('report-list');root.replaceChildren();if(!filtered.length){root.append(el('div','empty','Nessun rapportino per questo mese e questi filtri.'));return;}const byDate=groupBy(filtered,r=>r.data);for(const [date,rows]of [...byDate.entries()].sort((a,b)=>dateParts(a[0])[0]-dateParts(b[0])[0])){const card=el('article','report-card');card.append(el('div','report-date',`GIORNATA · ${date}`));for(const r of rows){const line=el('div','report-line'),left=el('div',''),title=el('strong','',`${r.clienteNome} · ${r.cantiereNome||'Presso cliente'}${r.internoCodice?' · '+r.internoCodice:''}`),meta=el('div','report-meta',r.tipologia==='LAVORO'?`${fmt(r.ore)} h totali · ${fmt((allDist.get(r.id)||[r.ore,0])[0])} ord. + ${fmt((allDist.get(r.id)||[r.ore,0])[1])} str. · Spese €${fmt(r.speseAnticipate||0)}`:`${r.tipologia} · ${fmt(r.ore)} h`);left.append(title,meta);if(r.note)left.append(el('div','report-meta',r.note));const actions=el('div','row-actions'),edit=el('button','mini-button','Modifica'),del=el('button','mini-button danger','Elimina');edit.onclick=()=>editReport(r.id);del.onclick=()=>deleteReport(r.id);actions.append(edit,del);line.append(left,actions);card.append(line);}root.append(card);}if(cloudMembership){root.querySelectorAll('.report-line').forEach((line,index)=>{const report=filtered[index];if(report?.owner_user_id&&report.owner_user_id!==CloudRegistro.currentUserId())line.classList.add('remote-team-report');});}}
+  function renderBoard(){const title=$('screen-title');if(title&&document.querySelector('.screen.active')?.id==='screen-board')title.textContent='Registro';$('profile-name').textContent=db.nomeOperaio;$('month-label').textContent=`${monthNames[month]} ${year}`;const ftype=$('filter-type').value,fcustomer=$('filter-customer').value,query=$('search').value.trim().toLocaleLowerCase('it');const filtered=db.rapportini.filter(r=>{const [d,m,y]=dateParts(r.data);return y===year&&m===month+1&&(ftype==='TUTTI'||r.tipologia===ftype)&&(!fcustomer||r.clienteId===fcustomer)&&(!query||[r.clienteNome,r.cantiereNome,r.internoCodice,r.note].some(x=>String(x||'').toLocaleLowerCase('it').includes(query)));});const allDist=distributionAll();let ordinary=0,overtime=0,expenses=0;for(const r of filtered){const split=allDist.get(r.id)||[r.ore,0];ordinary+=split[0];overtime+=split[1];expenses+=r.speseAnticipate||0;}const target=weekdaysElapsed(year,month)*8;$('total-ordinary').textContent=`${fmt(ordinary)} h`;$('total-overtime').textContent=`${fmt(overtime)} h`;$('overtime-value').textContent=db.tariffaStraordinarioEuroOra>0?`€ ${fmt(overtime*db.tariffaStraordinarioEuroOra)} stimati`:'';$('total-expenses').textContent=`€ ${fmt(expenses)}`;$('progress-text').textContent=`${fmt(ordinary)} / ${target} h`;$('progress-bar').style.width=`${Math.min(100,target?ordinary/target*100:0)}%`;const root=$('report-list');root.replaceChildren();if(!filtered.length){root.append(el('div','empty','Nessun rapportino per questo mese e questi filtri.'));return;}const ordered=filtered.map((r,index)=>({r,index})).sort((a,b)=>(Number(b.r.inseritoAlle)||0)-(Number(a.r.inseritoAlle)||0)||b.index-a.index).map(x=>x.r);for(const r of ordered){const date=r.data,rows=[r];const card=el('article','report-card');card.append(el('div','report-date',`GIORNATA · ${date}`));for(const r of rows){const line=el('div','report-line'),left=el('div',''),title=el('strong','',`${r.clienteNome} · ${r.cantiereNome||'Presso cliente'}${r.internoCodice?' · '+r.internoCodice:''}`),meta=el('div','report-meta',r.tipologia==='LAVORO'?`${fmt(r.ore)} h totali · ${fmt((allDist.get(r.id)||[r.ore,0])[0])} ord. + ${fmt((allDist.get(r.id)||[r.ore,0])[1])} str. · Spese €${fmt(r.speseAnticipate||0)}`:`${r.tipologia} · ${fmt(r.ore)} h`);left.append(title,meta);if(r.note)left.append(el('div','report-meta',r.note));const actions=el('div','row-actions'),edit=el('button','mini-button','Modifica'),del=el('button','mini-button danger','Elimina');edit.onclick=()=>editReport(r.id);del.onclick=()=>deleteReport(r.id);actions.append(edit,del);if(cloudMembership&&r.owner_user_id&&r.owner_user_id!==CloudRegistro.currentUserId())line.classList.add('remote-team-report');line.append(left,actions);card.append(line);}root.append(card);}}
   function fmt(n){return Number(n||0).toLocaleString('it-IT',{maximumFractionDigits:2});}
   function fmtPrecise(n,digits=3){return Number(n||0).toLocaleString('it-IT',{maximumFractionDigits:digits});}
   function weekdaysElapsed(y,m){const now=new Date(),end=new Date(y,m+1,0).getDate(),limit=y===now.getFullYear()&&m===now.getMonth()?now.getDate():new Date(y,m,1)>now?0:end;let count=0;for(let day=1;day<=limit;day++){const d=new Date(y,m,day);const iso=`${y}-${String(m+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;if(d.getDay()!==0&&d.getDay()!==6&&!isHoliday(iso))count++;}return count;}
-  async function deleteReport(id){const report=db.rapportini.find(item=>item.id===id);if(!report||!confirm('Eliminare questo rapportino?'))return;if(cloudMembership?.status==='active'&&(!report.owner_user_id||report.owner_user_id===CloudRegistro.currentUserId())){if(!navigator.onLine){notify('Per eliminare un rapportino sincronizzato serve la connessione.');return;}try{await CloudRegistro.deleteOwnReport(cloudMembership.workspace_id,id);}catch(error){notify(`Eliminazione cloud non riuscita: ${error.message}`);return;}}db.rapportini=db.rapportini.filter(item=>item.id!==id);saveDb();refreshHoursFromDailyRemainder();}
+  async function deleteReport(id){const report=db.rapportini.find(item=>item.id===id);if(!canEditReport(report)||!confirm('Eliminare questo rapportino?'))return;if(cloudMembership?.status==='active'&&(!report.owner_user_id||report.owner_user_id===CloudRegistro.currentUserId())){if(!navigator.onLine){notify('Per eliminare un rapportino sincronizzato serve la connessione.');return;}try{await CloudRegistro.deleteOwnReport(cloudMembership.workspace_id,report);}catch(error){notify(`Eliminazione cloud non riuscita: ${error.message}`);return;}}db.rapportini=db.rapportini.filter(item=>item.id!==id);saveDb();refreshHoursFromDailyRemainder();}
   function editReport(id) {
     const report = db.rapportini.find(item => item.id === id);
-    if (!report) return;
+    if (!canEditReport(report)) return;
     const input = prompt('Ore totali', String(report.ore));
     if (input === null) return;
     const value = input.trim() ? Number(input.replace(',', '.')) : NaN;
@@ -621,7 +662,7 @@
     try{await navigator.share({files:[reportPdfFile],title:reportPdfFile.name});}
     catch(error){if(error.name!=='AbortError')notify('Condivisione non riuscita. Usa Apri / Stampa o Salva PDF.');}
   }
-  function exportCsv(){const allDist=distributionAll(),filtered=db.rapportini.filter(r=>{const [d,m,y]=dateParts(r.data);return y===year&&m===month+1;});const head=['DATA','CLIENTE','CANTIERE','INTERNO','ORE TOTALI','ORE ORDINARIE','ORE STRAORDINARIE','SPESE','TIPOLOGIA','NOTE'];const rows=[head.map(csvCell).join(';')];for(const r of filtered){const pair=allDist.get(r.id)||[r.ore,0];rows.push([r.data,r.clienteNome,r.cantiereNome||'',r.internoCodice||'',r.ore,pair[0],pair[1],r.speseAnticipate||0,r.tipologia,r.note].map(csvCell).join(';'));}download(`Registro_${monthNames[month]}_${year}.csv`,'\uFEFF'+rows.join('\r\n'),'text/csv;charset=utf-8');}
+  function exportCsv(){const allDist=distributionAll(),filtered=db.rapportini.filter(r=>{const [d,m,y]=dateParts(r.data);return y===year&&m===month+1;});const head=['DATA','CLIENTE','CANTIERE','INTERNO','ORE TOTALI','ORE ORDINARIE','ORE STRAORDINARIE','SPESE ANTICIPATE','TIPOLOGIA','NOTE'];const rows=[head.map(csvCell).join(';')];for(const r of filtered){const pair=allDist.get(r.id)||[r.ore,0];rows.push([r.data,r.clienteNome,r.cantiereNome||'',r.internoCodice||'',r.ore,pair[0],pair[1],r.speseAnticipate||0,r.tipologia,r.note].map(csvCell).join(';'));}download(`Registro_${monthNames[month]}_${year}.csv`,'\uFEFF'+rows.join('\r\n'),'text/csv;charset=utf-8');}
   function exportBackup(){
     try{
       const photos=[];let encodedBytes=0;
@@ -673,7 +714,7 @@
       });
     };
     dialog.onclose=()=>{frame.onload=null;frame.removeAttribute('src');};
-    dialog.showModal();frame.src='./site-work.html?v=4';
+    dialog.showModal();frame.src='./site-work.html?v=5';
   }
   $('open-work-grid').onclick=()=>openWorkGrid();
   function showUtilityHome(){filterUtilityMenu();if($('utility-home'))$('utility-home').hidden=false;if($('utility-detail'))$('utility-detail').hidden=true;}
@@ -905,7 +946,7 @@
   function openSettings(){$('setting-name').value=db.nomeOperaio;$('setting-hours').value=String(db.orePredefiniteRapportino).replace('.',',');$('setting-overtime-rate').value=String(db.tariffaStraordinarioEuroOra).replace('.',',');$('settings-modal').hidden=false;}
   async function saveSettings(){const hoursValue=Number(String($('setting-hours').value).trim().replace(',','.')),rate=Number(String($('setting-overtime-rate').value).trim().replace(',','.'));if(!Number.isFinite(hoursValue)||hoursValue<.5||hoursValue>24||!Number.isFinite(rate)||rate<0||rate>100000){notify('Inserisci ore tra 0,5 e 24 e una tariffa tra 0 e 100.000 €/h.');return;}const previous=db;db={...db,nomeOperaio:$('setting-name').value.trim()||'Operaio',orePredefiniteRapportino:hoursValue,tariffaStraordinarioEuroOra:rate};if(selectedType==='LAVORO'){hours=remainingHoursForDate();updateHours();}if(!await saveDb()){db=previous;renderAll();return;}$('settings-modal').hidden=true;notify('Impostazioni salvate.');}
   async function signOutAccount(){await CloudRegistro.signOut();cloudMembership=null;accountMemberships=[];platformMaster=false;cloudPhotoMetadata=[];cloudPhotoMetadataWorkspace='';workspaceDbKey=KEY;document.body.classList.remove('account-readonly','account-report-readonly','platform-only');$('cloud-choice').hidden=true;$('company-picker-modal').hidden=true;$('platform-workspaces-modal').hidden=true;$('auth-password').value='';await showAccountLogin('Disconnesso.');}
-  function nav(screen){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===`screen-${screen}`));document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.screen===screen));$('screen-title').textContent=({entry:'Compila',register:'Anagrafica',board:'Registro',tools:'Utility'})[screen]||'Registro Ore';if(screen==='board')renderBoard();if(screen==='tools')showUtilityHome();window.scrollTo(0,0);}
+  function nav(screen){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===`screen-${screen}`));document.querySelectorAll('.nav-button').forEach(b=>b.classList.toggle('active',b.dataset.screen===screen));$('screen-title').textContent=({entry:'Compila',register:'Anagrafica',board:'Registro',tools:'Utility'})[screen]||'Registro Ore';if(screen==='board')renderBoard();if((screen==='board'||screen==='register')&&cloudMembership?.status==='active'&&workspaceIsReady(cloudMembership.workspace_id)&&!workspaceHasPendingSync(cloudMembership.workspace_id)&&$('cloud-choice').hidden&&$('auth-screen').hidden&&navigator.onLine)void syncCloudNow(false);if(screen==='tools')showUtilityHome();window.scrollTo(0,0);}
   function bind(){
     $('expense-only').onclick = () => {
       hours = 0;
@@ -932,7 +973,7 @@
     $('add-customer').onclick=addCustomer;$('customer-select').onchange=renderSelects;$('site-select').onchange=renderSelects;$('photo-customer').onchange=()=>{renderPhotoSites();renderPhotos();};$('photo-site').onchange=renderPhotos;$('panel-customer').onchange=renderPanelSites;$('panel-site').onchange=renderPanelSites;$('panel-save-customer').onchange=renderPanelSites;
     $('close-photo-modal').onclick=()=>{$('photo-modal').hidden=true;};$('photo-modal').onclick=e=>{if(e.target===$('photo-modal'))$('photo-modal').hidden=true;};$('undo-import').onclick=undoLastImport;
     $('report-date').onchange=refreshHoursFromDailyRemainder;$('copy-last').onclick=copyLast;$('save-report').onclick=saveReport;$('hours-minus').onclick=()=>{hours=Math.max(0,hours-.5);updateHours();};$('hours-plus').onclick=()=>{hours=Math.min(24,hours+.5);updateHours();};document.querySelectorAll('[data-hours]').forEach(b=>b.onclick=()=>{hours=Number(b.dataset.hours);updateHours();});
-    $('month-prev').onclick=()=>monthChange(-1);$('month-next').onclick=()=>monthChange(1);['filter-type','filter-customer'].forEach(id=>$(id).onchange=renderBoard);$('search').oninput=renderBoard;$('check-gaps').onclick=checkGaps;$('export-csv').onclick=exportCsv;$('print-report').onclick=exportReportPdf;$('report-pdf-share').onclick=shareReportPdf;$('report-pdf-close').onclick=resetReportPdf;$('export-backup').onclick=exportBackup;$('import-backup').onclick=()=>$('backup-file').click();$('backup-file').onchange=e=>importBackup(e.target.files?.[0]);
+    $('report-conflict-keep-local').onclick=()=>chooseReportConflict(true);$('report-conflict-keep-remote').onclick=()=>chooseReportConflict(false);$('report-conflict-later').onclick=()=>{$('report-conflict-modal').hidden=true;pendingReportConflict=null;};$('month-prev').onclick=()=>monthChange(-1);$('month-next').onclick=()=>monthChange(1);['filter-type','filter-customer'].forEach(id=>$(id).onchange=renderBoard);$('search').oninput=renderBoard;$('check-gaps').onclick=checkGaps;$('export-csv').onclick=exportCsv;$('print-report').onclick=exportReportPdf;$('report-pdf-share').onclick=shareReportPdf;$('report-pdf-close').onclick=resetReportPdf;$('export-backup').onclick=exportBackup;$('import-backup').onclick=()=>$('backup-file').click();$('backup-file').onchange=e=>importBackup(e.target.files?.[0]);
     document.querySelectorAll('.utility-tab').forEach(b=>b.onclick=()=>selectUtilityTab(b.dataset.utilityTab));document.querySelectorAll('[data-utility-open]').forEach(b=>b.onclick=()=>openUtilityTool(b.dataset.utilityOpen,b.dataset.utilityTarget));$('utility-back').onclick=showUtilityHome;$('utility-search').oninput=filterUtilityMenu;$('material-search').oninput=renderShoppingList;$('material-custom-form').addEventListener('submit',addCustomMaterial);$('share-shopping-list').onclick=shareShoppingList;$('material-detail-close').onclick=$('material-detail-cancel').onclick=closeMaterialDetails;$('material-detail-save').onclick=saveMaterialDetails;$('material-detail-brand').oninput=refreshMaterialBrandSuggestions;$('material-detail-modal').onclick=event=>{if(event.target===$('material-detail-modal'))closeMaterialDetails();};$('panel-new-board').onclick=startNewPanelBoard;$('panel-open-site').onclick=openSelectedSiteBoard;$('panel-open-library').onclick=openPanelLibrary;$('panel-exit').onclick=requestPanelExit;$('panel-save-open').onclick=openPanelSave;$('panel-save-library').onclick=savePanelToLibrary;$('panel-save-site-button').onclick=savePanelToSite;$('panel-share-button').onclick=sharePanelDrawing;$('share-panel').onclick=sharePanelDrawing;$('panel-exit-save').onclick=()=>{panelExitAfterSave=true;$('panel-exit-modal').hidden=true;openPanelSave();};$('panel-exit-discard').onclick=finishPanelEditor;$('panel-exit-cancel').onclick=()=>$('panel-exit-modal').hidden=true;$('panel-save-modal').onclick=event=>{if(event.target===$('panel-save-modal')){panelExitAfterSave=false;$('panel-save-modal').hidden=true;}};$('panel-save-modal').querySelector('[data-close-modal]').onclick=()=>{panelExitAfterSave=false;$('panel-save-modal').hidden=true;};$('panel-library-list').onclick=async event=>{const button=event.target.closest('[data-panel-library-action]');if(!button)return;const saved=db.quadriSalvati.find(item=>item.id===button.dataset.panelLibraryId);if(!saved)return;if(button.dataset.panelLibraryAction==='open'){$('panel-library-modal').hidden=true;openPanelEditor(panelDraftFromLibrary(saved),null,saved.id);}else if(button.dataset.panelLibraryAction==='duplicate'){db.quadriSalvati.push({...saved,id:uid('pan'),nome:`${saved.nome} · copia`,componenti:(saved.componenti||[]).map(d=>({...d,id:uid('comp')})),collegamenti:(saved.collegamenti||[]).map(link=>({...link,id:uid('wire')}))});await saveDb();renderPanelLibrary();notify('Copia aggiunta alla libreria.');}else if(button.dataset.panelLibraryAction==='delete'&&confirm(`Eliminare “${saved.nome}” dalla libreria?`)){db.quadriSalvati=db.quadriSalvati.filter(item=>item.id!==saved.id);await saveDb();renderPanelLibrary();}};$('panel-settings-toggle').onclick=()=>{$('panel-settings').open=!$('panel-settings').open;if($('panel-settings').open){$('panel-builder').hidden=true;$('panel-wiring').hidden=true;$('board-name').focus();}};$('panel-materials-toggle').onclick=()=>{$('panel-builder').hidden=!$('panel-builder').hidden;if(!$('panel-builder').hidden){$('panel-settings').open=false;$('panel-wiring').hidden=true;$('panel-builder').scrollTop=0;}};$('panel-wiring-toggle').onclick=()=>{if(panelView==='wiring')$('panel-layout-view').click();else{$('panel-builder').hidden=true;$('panel-settings').open=false;$('panel-wiring-view').click();}};$('panel-zoom-in').onclick=()=>{panelZoom=Math.min(1.6,panelZoom+.1);$('panel-zoom-reset').textContent=`${Math.round(panelZoom*100)}%`;renderPanelBoard();};$('panel-zoom-out').onclick=()=>{panelZoom=Math.max(.65,panelZoom-.1);$('panel-zoom-reset').textContent=`${Math.round(panelZoom*100)}%`;renderPanelBoard();};$('panel-zoom-reset').onclick=()=>{panelZoom=1;$('panel-zoom-reset').textContent='100%';renderPanelBoard();};document.querySelectorAll('[data-quick-device]').forEach(button=>button.onclick=()=>{if(!panelDraft)return;const type=button.dataset.quickDevice;$('device-type').value=type;setDeviceDefaults();if(button.dataset.quickPoles)$('device-poles').value=button.dataset.quickPoles;if(button.dataset.quickModules)$('device-modules').value=button.dataset.quickModules;if(button.dataset.quickNeutral)$('device-neutral').value=button.dataset.quickNeutral;else setNeutralDefaultForPoleCount();$('device-sigla').value=`QF${panelDraft.quadroElettrico.length+1}`;$('device-label').value=deviceCatalog[type]||'Dispositivo';$('device-type').scrollIntoView({block:'nearest'});});$('add-device').onclick=addDevice;$('cancel-device-edit').onclick=resetDeviceEditor;$('device-type').onchange=setDeviceDefaults;$('device-poles').onchange=setNeutralDefaultForPoleCount;$('device-selector-inputs').onchange=setSelectorConfiguration;$('device-relay-contacts').onchange=setRelayContactConfiguration;$('board-name').onchange=savePanelMeta;$('board-notes').onchange=savePanelMeta;$('board-row-width').onchange=savePanelMeta;$('board-row-count').onchange=savePanelMeta;$('add-wire').onclick=addWire;
     $('panel-layout-view').onclick=()=>{panelView='layout';$('panel-layout-view').classList.add('active');$('panel-wiring-view').classList.remove('active');$('panel-wiring').hidden=true;$('panel-wiring-toggle').textContent='Cablaggio';renderPanelBoard();};$('panel-wiring-view').onclick=()=>{panelView='wiring';$('panel-wiring-view').classList.add('active');$('panel-layout-view').classList.remove('active');$('panel-wiring').hidden=false;$('panel-wiring-toggle').textContent='Piano DIN';renderPanelBoard();};
     $('calc-single').onclick=()=>{calcThreePhase=false;setChipPair('calc-single','calc-three',true);setGeneralKind();};$('calc-three').onclick=()=>{calcThreePhase=true;setChipPair('calc-single','calc-three',false);setGeneralKind();};$('general-kind').onchange=()=>setGeneralKind();$('calc-general').onclick=calcGeneral;

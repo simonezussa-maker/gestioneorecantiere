@@ -1,6 +1,12 @@
 /* Registro mensile A4 verticale, esportazione testuale. */
 (function(root){
   'use strict';
+  const supportsProtocol=type=>type==='MALATTIA'||type==='CONGEDO';
+  const validProtocol=value=>!String(value||'').trim()||/^[A-Za-z0-9][A-Za-z0-9./_-]{0,63}$/.test(String(value).trim());
+  const protocolPrefix='Protocollo INPS: ';
+  function protocol(type,note){if(!supportsProtocol(type))return '';const first=String(note||'').split(/\r?\n/)[0],v=first.slice(protocolPrefix.length).trim();return first.startsWith(protocolPrefix)&&v&&validProtocol(v)?v:'';}
+  function manualNote(type,note){const s=String(note||''),manual=protocol(type,s)?s.split(/\r?\n/).slice(1).join('\n'):s;return ['MALATTIA','FERIE','PERMESSO','CONGEDO'].includes(type)&&manual.trim()==='Giornata di '+type?'':manual;}
+  function composeNote(type,code,note){const v=String(code||'').trim(),n=manualNote(type,note);return supportsProtocol(type)&&v&&validProtocol(v)?protocolPrefix+v+(n.trim()?'\n'+n:''):n;}
   const months=['Gennaio','Febbraio','Marzo','Aprile','Maggio','Giugno','Luglio','Agosto','Settembre','Ottobre','Novembre','Dicembre'];
   const names=['Domenica','Lunedì','Martedì','Mercoledì','Giovedì','Venerdì','Sabato'];
   function parseDate(value){
@@ -121,7 +127,7 @@
       const bg=day.red?pink:day.shaded?shade:white,fg=day.red?red:black;
       if(day.holiday)await row(day.date,day.holiday,null,bg,fg,true);
       for(const r of day.rows){
-        const detail=[r.customer,r.site,r.room?'Int. '+r.room:'',r.type&&r.type!=='LAVORO'?r.type:''].filter(Boolean).join(' / ')||'—';
+        const detail=[r.customer,r.site,r.room?'Int. '+r.room:'',r.type&&r.type!=='LAVORO'?r.type:'',protocol(r.type,r.notes)?protocolPrefix+protocol(r.type,r.notes):''].filter(Boolean).join(' / ')||'—';
         await row(day.date,detail,values(r),bg,fg);
       }
       if(day.rows.length>1)await row(day.date,'Totale giornata',sums(day.rows),bg,fg,true);
@@ -133,10 +139,10 @@
     await heading('RIEPILOGO MENSILE');
     await paragraph('Ore totali: '+num(total[0])+' h  |  Ordinarie: '+num(total[1])+' h');
     await paragraph('Straordinarie: '+num(total[2])+' h  |  Spese anticipate: '+num(total[3])+' €');
-    const notes=days.flatMap(day=>day.rows).filter(r=>String(r.notes||'').trim());
+    const notes=days.flatMap(day=>day.rows).filter(r=>manualNote(r.type,r.notes).trim());
     if(notes.length){
       await heading('NOTE DI COMPILAZIONE');
-      for(const r of notes){await ensure(36);await paragraph(label(r.date,true)+' · '+[r.customer,r.site,r.room].filter(Boolean).join(' / '),true);await paragraph(r.notes);y+=5;}
+      for(const r of notes){await ensure(36);await paragraph(label(r.date,true)+' · '+[r.customer,r.site,r.room].filter(Boolean).join(' / '),true);await paragraph(manualNote(r.type,r.notes));y+=5;}
     }
     const sites=new Map();
     for(const r of rows.filter(r=>!r.type||r.type==='LAVORO')){
@@ -149,5 +155,5 @@
   }
   function canonical(value){const d=parseDate(value);return d?pad(d.getUTCDate())+"/"+pad(d.getUTCMonth()+1)+"/"+d.getUTCFullYear():String(value??"");}
   function sortKey(value){const d=parseDate(value);return d?iso(d):String(value??"");}
-  root.RegistroPdf={generate,label,weekday,groupsFor,holiday,parseDate,canonical,sortKey};
+  root.RegistroPdf={generate,label,weekday,groupsFor,holiday,parseDate,canonical,sortKey,supportsProtocol,validProtocol,protocol,manualNote,composeNote};
 })(typeof globalThis==='object'?globalThis:window);
